@@ -21,7 +21,7 @@ const Motor = (() => {
   };
   const AD = { A: 'As', J: 'Vale', Q: 'Kız', K: 'Papaz' };
   const SURE = 30;
-  const BEKLE = { dagit: 1600, cift: 1400, sonraki: 900, elSonu: 3800 };
+  const BEKLE = { dagit: 2450, cift: 1450, cekme: 1650, elSonu: 5200, karistir: 600 };   // ms; ekrandaki hareketler bu sürelere sığar
 
   let o = null;
   let dinleyici = () => {};
@@ -47,7 +47,7 @@ const Motor = (() => {
   const papazMi = k => k.r === 'K';
 
   // ---------- Kurulum ----------
-  // ayar: { deste: 'kisa'|'orta'|'tam', el: 3|5|7 }
+  // ayar: { deste: 'kisa'|'orta'|'tam', el: 3|5|7, domates }
   function yeni(oyuncular, dinle, ayar = {}) {
     temizle();
     dinleyici = dinle || (() => {});
@@ -57,11 +57,11 @@ const Motor = (() => {
         el: [], ceza: 0, yem: null, bitirdi: 0,
         istat: { ceza: 0, papazCekti: 0, papazKacti: 0, ilkBitiren: 0, cift: 0, cekim: 0 },
       })),
-      ayar: { deste: DESTELER[ayar.deste] ? ayar.deste : 'kisa', el: [3, 5, 7].includes(+ayar.el) ? +ayar.el : 5 },
+      ayar: { deste: DESTELER[ayar.deste] ? ayar.deste : 'kisa', el: [3, 5, 7].includes(+ayar.el) ? +ayar.el : 5, domates: ayar.domates },
       elNo: 0, sira: 0, hedef: null, asama: 'dagit', bitis: 0, kaybeden: null, bitirenSirasi: 0, sonuc: null,
-      masadakiCiftler: 0,
+      masada: [], turNo: 0, gecmis: [],
     };
-    setTimeout(() => elDagit(rastgele(oyuncular.length)), 400);
+    zamanlayici = setTimeout(() => elDagit(rastgele(oyuncular.length)), 400);
     return o;
   }
 
@@ -77,16 +77,17 @@ const Motor = (() => {
     o.asama = 'dagit';
     o.kaybeden = null;
     o.bitirenSirasi = 0;
-    o.masadakiCiftler = 0;
+    o.masada = [];
+    botlariSustur();
     let id = 0;
     const deste = [];
     DESTELER[o.ayar.deste].sayilar.forEach(r => RENKLER.forEach(s => deste.push({ id: id++, r, s })));
-    deste.push({ id: id++, r: 'K', s: RENKLER[rastgele(4)] });   // tek papaz
+    deste.push({ id: id++, r: 'K', s: '♠' });   // tek papaz: maça papazı
     karistir(deste);
     o.oyuncular.forEach(p => { p.el = []; p.yem = null; p.bitirdi = 0; });
     deste.forEach((k, i) => o.oyuncular[(baslayan + i) % o.oyuncular.length].el.push(k));
     o.sira = baslayan;
-    olay('el', { elNo: o.elNo, sayilar: o.oyuncular.map(p => p.el.length) });
+    olay('el', { elNo: o.elNo, bas: baslayan, sayilar: o.oyuncular.map(p => p.el.length) });
     // Herkes çiftlerini atar
     zamanlayici = setTimeout(() => {
       o.oyuncular.forEach(p => ciftleriAt(p));
@@ -110,7 +111,7 @@ const Motor = (() => {
     const ids = atilan.flat().map(k => k.id);
     p.el = p.el.filter(k => !ids.includes(k.id));
     p.istat.cift += atilan.length;
-    o.masadakiCiftler += atilan.length;
+    atilan.forEach(c => c.forEach(k => o.masada.push(k.r + k.s)));
     if (p.yem !== null && p.yem >= p.el.length) p.yem = null;
     olay('ciftAtti', { no: p.no, ciftler: atilan, kalan: p.el.length });
   }
@@ -125,14 +126,17 @@ const Motor = (() => {
     return -1;
   }
 
+  const botlariSustur = () => botZamanlari.splice(0).forEach(clearTimeout);   // eski turdan kalan bot hamlesi yeni tura karışmasın
   function siraBaslat(no) {
     clearInterval(sayacZamani);
+    botlariSustur();
+    o.turNo++;
     o.sira = no;
     o.hedef = sonrakiOyuncu(no);
     o.bitis = Date.now() + SURE * 1000;
     olay('sira', { no, hedef: o.hedef, bitis: o.bitis });
     const p = o.oyuncular[no], h = o.oyuncular[o.hedef];
-    if (p.bot) botZamanlari.push(setTimeout(() => botCek(p), 1000 + Math.random() * 1000));
+    if (p.bot) botZamanlari.push(setTimeout(() => botCek(p), 1100 + Math.random() * 1000));
     else {
       sayacZamani = setInterval(() => {
         if (o.asama !== 'oyun' || o.sira !== no || Date.now() < o.bitis) return;
@@ -151,6 +155,7 @@ const Motor = (() => {
     const p = o.oyuncular[no], h = o.oyuncular[o.hedef];
     if (!h || !Number.isInteger(i) || i < 0 || i >= h.el.length) return false;
     clearInterval(sayacZamani);
+    botlariSustur();
     const [kart] = h.el.splice(i, 1);
     h.yem = null;
     p.el.push(kart);
@@ -168,13 +173,14 @@ const Motor = (() => {
         o.asama = 'oyun';
         siraBaslat(h.el.length ? h.no : sonrakiOyuncu(h.no));
       }
-    }, BEKLE.sonraki + 500);
+    }, BEKLE.cekme);
     return true;
   }
 
   function karistirEl(no) {
     const p = o?.oyuncular[no];
-    if (!p || p.el.length < 2 || !['oyun', 'cekildi'].includes(o.asama)) return false;
+    if (!p || p.el.length < 2 || !['oyun', 'cekildi'].includes(o.asama) || Date.now() - (p.karisti || 0) < BEKLE.karistir) return false;
+    p.karisti = Date.now();
     karistir(p.el);
     p.yem = null;
     olay('karistirdi', { no });
@@ -208,6 +214,7 @@ const Motor = (() => {
       kaybeden.ceza++;
       kaybeden.istat.ceza++;
       o.kaybeden = kaybeden.no;
+      o.gecmis.push(kaybeden.no);
     }
     olay('elSonu', { kaybeden: o.kaybeden, cezalar: o.oyuncular.map(p => p.ceza), elNo: o.elNo, sonEl: o.elNo >= o.ayar.el, r: Math.random() });
     zamanlayici = setTimeout(() => {
@@ -250,7 +257,7 @@ const Motor = (() => {
     if (!o) return null;
     return {
       elNo: o.elNo, asama: o.asama, sira: o.sira, hedef: o.hedef, bitis: o.bitis, ayar: o.ayar,
-      kaybeden: o.kaybeden, sonuc: o.sonuc, masadakiCiftler: o.masadakiCiftler,
+      kaybeden: o.kaybeden, sonuc: o.sonuc, masada: o.masada.join(','), gecmis: o.gecmis, turNo: o.turNo, domatesAyar: o.ayar.domates,
       oyuncular: o.oyuncular.map(p => ({
         no: p.no, ad: p.ad, karakter: p.karakter, kiyafet: p.kiyafet, bot: p.bot, yedekBot: !!p.yedekBot,
         canli: true, kartSayisi: p.el.length, ceza: p.ceza, yem: p.yem, bitirdi: p.bitirdi,
@@ -266,6 +273,7 @@ const Motor = (() => {
     p.yedekBot = evet;
     if (evet && o.asama === 'oyun' && o.sira === no) {
       clearInterval(sayacZamani);
+      botlariSustur();
       botZamanlari.push(setTimeout(() => botCek(p), 1200));
     } else if (!evet && o.asama === 'oyun' && o.sira === no) siraBaslat(no);
   }

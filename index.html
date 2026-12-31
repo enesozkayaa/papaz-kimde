@@ -1,9 +1,24 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-domates="Bu el kartları biten|papazKimde.domates|kapali">
 <head>
   <meta charset="UTF-8">
+  <script>
+    // Oyunun bir dosyası internetten gelemezse sayfa yarım kalmasın: kendiliğinden yeniden dener (en çok 3 kez)
+    (() => {
+      let eksik = false;
+      const say = v => { try { return v === undefined ? +sessionStorage.getItem('yenidenDene') || 0 : sessionStorage.setItem('yenidenDene', v); } catch (e) { return 9; } };
+      addEventListener('error', e => {
+        const s = e.target && e.target.tagName === 'SCRIPT' ? e.target.src : '';
+        if (eksik || !s || !(s.startsWith(location.origin) || s.includes('three'))) return;
+        eksik = true;
+        const n = say();
+        if (n < 3) { say(n + 1); setTimeout(() => location.reload(), 800); }
+      }, true);
+      addEventListener('load', () => { if (!eksik) say(0); });
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#2a170c">
+  <meta name="theme-color" content="#0d0704">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Papaz Kimde</title>
@@ -11,6 +26,9 @@
   <link rel="icon" href="ikonlar/ikon-192.png">
   <link rel="apple-touch-icon" href="ikonlar/ikon-192.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="salon.css">
+  <link rel="stylesheet" href="papaz.css">
+  <link rel="preload" as="image" href="ikonlar/hayvanlar.jpg">
 </head>
 <body>
   <div id="sahne"></div>
@@ -30,8 +48,8 @@
         <button id="giydirBtn" class="ikinciBtn">🎨 Karakterini giydir</button>
         <button id="istatistikBtn" class="ikinciBtn">📊 İstatistik ve rozetler</button>
       </div>
-      <details class="ayarlar" open>
-        <summary>⚙️ Oyun ayarları</summary>
+      <details class="ayarlar">
+        <summary>⚙️ Oyun ayarları <small>(deste, el sayısı, domates, görüntü)</small></summary>
         <div class="kagitSecim">
           <b>🃏 Deste</b>
           <label><input type="radio" name="deste" value="kisa"> <b>Kısa</b> <small>As, 10, Vale, Kız + tek Papaz (17 kart) · hızlı</small></label>
@@ -63,10 +81,11 @@
         <ul>
           <li>Destede <b>tek bir Papaz</b> var, eşi yok. Bütün kartlar dağıtılır.</li>
           <li>Herkes elindeki <b>aynı sayıdaki çiftleri</b> masaya atar (iki Vale, iki 7… renk fark etmez).</li>
-          <li>Sıran gelince yanındakinin elinden <b>arkası dönük</b> bir kart çekersin. Çift olursa o çift de masaya gider.</li>
+          <li>Sıran gelince yanındaki kartlarını sana uzatır, <b>arkası dönük</b> bir kart çekersin. Çift olursa o çift de masaya gider.</li>
+          <li>Bilgisayarda kartın üstünde gezin, tıkla. Telefonda parmağını kartların üstünde kaydır, bıraktığın kart çekilir.</li>
           <li>Kart seçerken karşındakinin <b>yüzüne bak</b>: papazın üstüne gelince belli edebilir… ya da blöf yapabilir!</li>
           <li>Senden kart çekilecekken bir kartı <b>yem</b> yapıp yukarı çıkarabilir, elini <b>karıştırabilirsin</b>.</li>
-          <li>Kartları biten kurtulur. Sonunda <b>papaz elinde kalana 1 ceza</b> puanı yazılır.</li>
+          <li>Kartları biten kurtulur. Sonunda <b>papaz elinde kalana 1 ceza</b> puanı yazılır, papaz da suratına damgasını basar!</li>
           <li>Seçilen el sayısı bitince <b>en az cezası olan</b> kazanır.</li>
         </ul>
       </details>
@@ -94,20 +113,14 @@
     <div id="alt">
       <div id="benimBilgi"></div>
       <div id="sureCubugu"><div></div></div>
-      <p id="elIpucu"></p>
       <div id="el"></div>
-      <button id="karistirBtn" hidden>🔀 Elimi karıştır</button>
+      <div id="dugmeler"><button id="karistirBtn" hidden>🔀 Elimi karıştır</button></div>
       <div id="tepkiler"><button>😂</button><button>😡</button><button>😱</button><button>🤥</button><button>🤠</button></div>
-
     </div>
     <div id="domatesCubugu" hidden></div>
-    <div id="cekmePaneli" hidden></div>
-    <div id="cekilenKart" hidden></div>
-    <canvas id="domatesKanvas"></canvas>
-    <div id="olumPerdesi" hidden>
-      <h2>🕯️ Mumun söndü…</h2>
-      <p>Yalancının mumu yatsıya kadar yanarmış. Oyunu izlemeye devam edebilirsin; aşağıdan yaşayanlara 🍅 domates atabilirsin!</p>
-      <button id="olumMenuBtn" class="ikinciBtn">🏠 Ana menü</button>
+    <div id="cekmePaneli" hidden>
+      <div id="cekmeYazi"></div>
+      <div id="cekmeKartlar"></div>
     </div>
     <div id="sonEkran" hidden>
       <div class="kart">
@@ -173,10 +186,23 @@
   </section>
 
   <script src="https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js"></script>
+  <script src="salon-ses.js"></script>
   <script src="ses.js"></script>
   <script src="motor.js"></script>
+  <script src="gorsel.js"></script>
+  <script src="doku.js"></script>
+  <script src="sekil.js"></script>
+  <script src="bas-veri.js"></script>
+  <script src="govde-veri.js"></script>
+  <script src="beden.js"></script>
   <script src="karakterler.js"></script>
+  <script src="kart.js"></script>
+  <script src="esya.js"></script>
+  <script src="isik-veri.js"></script>
+  <script src="salon.js"></script>
+  <script src="sofra.js"></script>
   <script src="sahne.js"></script>
+  <script src="masa-ortak.js"></script>
   <script src="oyun.js"></script>
   <script src="giydir.js"></script>
   <script src="istatistik.js"></script>

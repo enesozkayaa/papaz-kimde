@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Fotoğraf stüdyosu: Oyun Dükkanı kapağını ve simgeyi oyunun gerçek salonunda, gerçek hayvanlarıyla çeker. Oyunun parçası değil.
+     Sunucudan aç: /araclar/kapak.html?grafik=ultra&w=1280&h=800   sonra konsolda: kur({}); await cek({}) -->
+<html lang="tr">
+<head>
+<meta charset="utf-8"><title>bekle</title>
+<link href="https://fonts.googleapis.com/css2?family=Rye&display=block" rel="stylesheet">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}#sahne{position:fixed;left:-9000px;top:0}#goster{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}</style>
+</head>
+<body>
+<div id="sahne"></div><canvas id="goster"></canvas>
+<script>
+const Q = new URLSearchParams(location.search);
+// Resmin boyutu pencereden bağımsız: oyun kodu pencere ölçüsünü buradan okur
+const BOY = { w: +(Q.get('w') || 1280), h: +(Q.get('h') || 800), kat: +(Q.get('kat') || 2) };
+for (const [a, f] of [['innerWidth', () => BOY.w], ['innerHeight', () => BOY.h], ['devicePixelRatio', () => BOY.kat]]) Object.defineProperty(window, a, { get: f, set() { }, configurable: true });
+{ const s = document.getElementById('sahne').style; s.width = BOY.w + 'px'; s.height = BOY.h + 'px'; }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js"></script>
+<script src="../gorsel.js"></script><script src="../doku.js"></script><script src="../sekil.js"></script>
+<script src="../bas-veri.js"></script><script src="../govde-veri.js"></script><script src="../beden.js"></script><script src="../karakterler.js"></script>
+<script src="../kart.js"></script><script src="../esya.js"></script><script src="../isik-veri.js"></script><script src="../salon.js"></script><script src="../sofra.js"></script>
+<script src="kapak-yazi.js"></script><script src="kapak.js"></script><script src="kapak-oyun.js"></script>
+</body>
+</html>

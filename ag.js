@@ -27,7 +27,7 @@ const Uzak = {
 
 const Ag = (() => {
   // Online kısmı her değiştiğinde 1 artır: eski sürümle gelen oyuncu odaya alınmaz
-  const SURUM = 1;
+  const SURUM = 2;
   const ODA_ONEKI = 'papaz-kimde-oda-';
   const KOD_HARFLERI = 'ABCDEFGHJKLMNPRSTUVYZ23456789';
   const KOD_UZUNLUK = 5;
@@ -182,9 +182,8 @@ const Ag = (() => {
     const koltuk = ([yer, fark]) => {
       const i = (benimNo + fark) % 4, k = koltuklar[i];
       const etiket = fark === 0 ? 'Sen' : fark === 2 ? 'Karşın' : fark === 1 ? 'Sağın' : 'Solun';
-      const emoji = k ? Karakterler.BILGI[k.karakter]?.emoji ?? '🤠' : '🤖';
       return `<button type="button" class="lobiKoltuk ${yer}${fark === 0 ? ' ben' : ''}${k ? '' : ' bos'}" data-yer="${i}">`
-        + `<span class="emoji">${emoji}</span><b>${k ? guvenli(k.ad) : 'Bot'}</b>`
+        + `${k ? Ortak.yuz(k.karakter) : '<span class="emoji">🤖</span>'}<b>${k ? guvenli(k.ad) : 'Bot'}</b>`
         + `<small>${etiket}${i === 0 ? ' · oda sahibi' : ''}</small></button>`;
     };
     return `<div class="lobiMasa">${yerler.map(koltuk).join('')}<div class="lobiMasaOrta">🕯️</div></div>`
@@ -491,6 +490,8 @@ const Ag = (() => {
       gezinGoster(+m.no, +m.hedef, +m.i);
     } else if (m?.tip === 'ifade') {
       ifadeGoster(+m.no, String(m.tur));
+    } else if (m?.tip === 'domates') {
+      domatesGoster(+m.no, +m.hedef);
     } else if (m?.tip === 'sohbet') {
       sohbetGeldi(m.no, m.ad, m.metin);
     } else if (m?.tip === 'sesListesi' && Array.isArray(m.liste)) {
@@ -558,10 +559,11 @@ const Ag = (() => {
   }
 
   // ---------- Domates ----------
-  // Sadece mumu sönmüş oyuncu, yaşayan birine atabilir (oda sahibi kontrol eder)
+  // Bu el kartları biten oyuncu, hâlâ oynayana atabilir (oda sahibi açtıysa; kontrolü de o yapar)
   function domatesDagit(no, hedef) {
     const d = Motor.gorunum(0);
-    if (!d || d.oyuncular[no]?.canli !== false || !d.oyuncular[hedef]?.canli) return;
+    if (!d || d.asama === 'bitti' || !d.oyuncular[no]?.bitirdi || !d.oyuncular[hedef] || d.oyuncular[hedef].bitirdi) return;
+    if (!Ortak.domatesOlur(no, hedef)) return;   // bekleme süresi ya da vurulanın koruması bitmedi
     herkese({ tip: 'domates', no, hedef });
     domatesGoster(no, hedef);
   }
@@ -739,7 +741,7 @@ const Ag = (() => {
   $('odaKurBtn').addEventListener('click', odaKur);
   $('katilBtn').addEventListener('click', () => odayaKatil());
   $('odaKoduGir').addEventListener('keydown', e => e.key === 'Enter' && odayaKatil());
-  $('baslatBtn').addEventListener('click', oyunuBaslat);
+  $('baslatBtn').addEventListener('click', () => Ortak.hazirOlunca(oyunuBaslat));
   $('onlineDurum').addEventListener('click', e => {
     const b = e.target.closest('.lobiKoltuk');
     if (!b || b.classList.contains('ben')) return;
@@ -783,7 +785,7 @@ const Ag = (() => {
   } catch (e) { /* düğme görünmez */ }
 
   return {
-    eylem, ayril, sesteMi, bakisGonder, tepkiGonder, oyunuBaslat, gezinGonder, ifadeDagit,
+    eylem, ayril, sesteMi, bakisGonder, tepkiGonder, oyunuBaslat, gezinGonder, ifadeDagit, domatesGonder, domatesDagit,
     // Menüde karakter ya da kıyafet değişince odadakiler de görsün
     karakterSec(tur) {
       const kiyafet = Giydir.kiyafet(tur);

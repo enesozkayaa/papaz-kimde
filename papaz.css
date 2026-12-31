@@ -1,0 +1,78 @@
+/* =============================================================
+   Papaz Kimde - bu oyuna özel bölümler (salon.css'ten sonra yüklenir)
+   Kartlar 3D sahnede durur; buradaki düğmeler görünmezdir ve kartların tam üstüne oturur.
+   ============================================================= */
+.kartResim { display: block; width: 100%; height: auto; border-radius: 4px; }
+#masaKarti b { display: block; font-size: 16px; line-height: 1.15; }
+#masaKarti .kartResim { width: auto; height: 48px; }
+#masaKarti small { white-space: nowrap; }
+
+/* yanımdakinin yelpazesi: levha + kartların üstündeki görünmez düğmeler */
+#cekmePaneli { position: fixed; inset: 0; z-index: 2; pointer-events: none !important; }
+#cekmePaneli[hidden] { display: none; }
+#cekmeYazi {
+  position: absolute; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(460px, 92vw); padding: 7px 18px 7px 9px; text-align: left; line-height: 1.25;
+  border: 1px solid #ffd27a; border-radius: 12px; background: #3a2210e6; box-shadow: 0 0 0 1px #ffd27a, 0 0 22px #ffb84a66, var(--golge); color: #ffe9bf; animation: levhaGel .3s ease-out both;
+}
+#cekmeYazi .yuz { width: 38px; height: 38px; flex: none; }
+#cekmeYazi small { display: block; margin-top: 1px; font-size: 12px; color: #e9d6ac; }
+@keyframes levhaGel { from { opacity: 0; transform: translate(-50%, 16px); } }
+#cekmeKartlar { position: absolute; inset: 0; pointer-events: none !important; touch-action: none; }
+#cekmeKartlar .kapali { position: absolute; left: 0; top: 0; margin: 0; padding: 0; border: 0; border-radius: 6px; background: none; box-shadow: none; cursor: pointer; pointer-events: auto; touch-action: none; will-change: transform; -webkit-tap-highlight-color: transparent; }
+#cekmeKartlar .kapali:focus-visible { outline: 2px solid #ffd27a; outline-offset: -2px; }
+
+#karistirBtn[hidden] { display: none; }
+.etiket.hedefte .kutu { border-color: #ff7a5a; box-shadow: 0 0 0 1px #ff7a5a, 0 0 18px #ff5a3a66; }
+
+/* el sonu: ceza levhası altta durur, kaybedenin suratı görünsün */
+#acilan { top: auto; bottom: calc(26px + env(safe-area-inset-bottom)); animation-name: levhaGel; }
+.papazGoster { display: flex; gap: 14px; align-items: center; text-align: left; }
+.papazGoster .iriKart { width: 74px; flex: none; box-shadow: 0 4px 12px #000b; transform: rotate(-4deg); }
+.papazGoster h3 { margin: 0 0 6px; font-size: 18px; color: #ff9d86; }
+.papazGoster .cezalar { display: flex; flex-wrap: wrap; gap: 5px 7px; font-size: 13.5px; }
+.papazGoster .cezalar span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 3px; border: 1px solid #6d4a2288; border-radius: 99px; background: #0005; }
+.papazGoster .cezalar .yuz { width: 24px; height: 24px; }
+.papazGoster .cezalar b { font-size: 15px; color: #ffd98a; }
+.papazGoster .cezalar .yeni { border-color: #ff7a5a; background: #7a1c1099; }
+.papazGoster .cezalar .yeni b { color: #fff; animation: cezaZip .6s .15s both; }
+.papazGoster small { display: block; margin-top: 6px; opacity: .8; font-size: 12px; }
+@keyframes cezaZip { 0% { transform: scale(2.6); } 60% { transform: scale(.85); } 100% { transform: none; } }
+
+/* ceza tablosu ve sonuç */
+.tabloKap { overflow: auto; max-height: 60vh; }
+.tabloKap table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.tabloKap th, .tabloKap td { padding: 5px 6px; text-align: center; border-bottom: 1px solid #8a5a2a55; }
+.tabloKap .yuz { width: 34px; height: 34px; }
+.tabloKap .toplam td { font-weight: 900; color: #ffd98a; border-top: 2px solid #a87a3a; }
+#sonYazi .sirali { display: flex; align-items: center; gap: 8px; margin: 4px auto; width: max-content; max-width: 100%; }
+#sonYazi .sirali .yuz { width: 26px; height: 26px; }
+
+/* ayarlar: seçilen satır pirinç gibi parlar */
+.kagitSecim { display: grid; gap: 4px; margin: 6px 0; text-align: left; }
+.kagitSecim label { justify-content: flex-start; gap: 6px; padding: 6px 8px; border-radius: 8px; border: 1px solid #6d4a2255; background: #0004; flex-wrap: wrap; }
+.kagitSecim label:has(input:checked) { border-color: #d9a441; background: #d9a44122; }
+.kagitSecim small { opacity: .75; font-size: 11.5px; width: 100%; padding-left: 24px; }
+.kagitSecim input { accent-color: #e6b04a; width: 16px; height: 16px; }
+.kagitSecim .yanyana { display: flex; gap: 6px; }
+.kagitSecim .yanyana label { flex: 1; justify-content: center; }
+
+@media (max-aspect-ratio: 4/5) {
+  #acilan { bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .sirabende #benimBilgi { display: none; }
+  #cekmeYazi { bottom: calc(76px + env(safe-area-inset-bottom)); padding: 5px 14px 5px 7px; gap: 8px; font-size: 14px; }
+  #cekmeYazi .yuz { width: 32px; height: 32px; } #cekmeYazi small { font-size: 11px; }
+  .sirabende #tepkiler { display: none; }
+  .papazGoster { gap: 10px; } .papazGoster .cezalar { gap: 4px 5px; font-size: 11.5px; } .papazGoster .cezalar span { padding-right: 7px; gap: 3px; } .papazGoster .cezalar .yuz { width: 21px; height: 21px; } .papazGoster .cezalar b { font-size: 13px; }
+  #dugmeler:has(> [hidden]:only-child) { display: none; }
+}
+@media (max-width: 600px) { #acilan { top: auto; width: min(400px, 94vw); } #masaKarti .kartResim { height: 34px; } #masaKarti b { font-size: 14px; } #masaKarti small { font-size: 10.5px; } .papazGoster .iriKart { width: 56px; } .papazGoster h3 { font-size: 15.5px; } .papazGoster .cezalar { font-size: 12px; } }
+@media (min-aspect-ratio: 6/5) and (max-height: 480px) {
+  #acilan { bottom: calc(8px + env(safe-area-inset-bottom)); padding: 5px 14px; }
+  #masaKarti .kartResim { height: 32px; } #masaKarti b { font-size: 13.5px; }
+  #cekmeYazi { bottom: calc(8px + env(safe-area-inset-bottom)); padding: 3px 12px 3px 6px; font-size: 13px; } #cekmeYazi .yuz { width: 28px; height: 28px; } #cekmeYazi small { font-size: 10.5px; }
+  #acilan { width: max-content; max-width: 94vw; } .papazGoster .iriKart, .papazGoster small { display: none; } .papazGoster > div { display: flex; align-items: center; gap: 12px; } .papazGoster h3 { font-size: 14px; margin: 0; white-space: nowrap; } .papazGoster .cezalar { flex-wrap: nowrap; gap: 5px; font-size: 11.5px; } .papazGoster .cezalar span { white-space: nowrap; padding-right: 7px; gap: 3px; } .papazGoster .cezalar .yuz { width: 20px; height: 20px; } .papazGoster .cezalar b { font-size: 13px; }
+}
+
+/* Menüdeki simge: gülen papaz kartı */
+.baslikPapaz .kartResim { display: block; width: 58px; height: auto; filter: drop-shadow(0 5px 9px rgba(0, 0, 0, .6)); }
+@media (max-height: 560px) { .baslikPapaz .kartResim { width: 42px; } }

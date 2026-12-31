@@ -1,13 +1,13 @@
 // =============================================================
 // Papaz Kimde - karakter giydirme ve ayarlar
 // Giydir: her karakter için şapka / gömlek / yelek rengi ve bir aksesuar seçilir (bu cihazda saklanır).
-// Küçük bir 3D önizlemede karakter döner. Online oyunda seçtiğin kıyafet herkeste görünür.
+// Karakter giyinirken karşında oturur, sürükleyince çevresinde dönersin. Online oyunda seçtiğin kıyafet herkeste görünür.
 // Ayarlar: özel kartlar var mı, varsa hangileri (oda sahibinin ayarı geçerli).
 // =============================================================
 
 const Giydir = (() => {
   const ANAHTAR = 'papazKimde.kiyafet.';
-  let renderer = null, sahne, kamera, model = null, aktifTur = null, aci = 0;
+  let aktifTur = null;
 
   function kiyafet(tur) {
     try {
@@ -20,59 +20,13 @@ const Giydir = (() => {
     try { localStorage.setItem(ANAHTAR + tur, JSON.stringify(k)); } catch (e) { /* yok */ }
   }
 
-  // ---------- 3D önizleme ----------
-  function onizlemeKur() {
-    if (renderer) return;
-    const kap = $('giydirOnizleme');
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(220, 250);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    kap.appendChild(renderer.domElement);
-    sahne = new THREE.Scene();
-    sahne.add(new THREE.HemisphereLight(0xffe8c8, 0x4a2a14, 1.6));
-    const l = new THREE.DirectionalLight(0xfff0d8, 1.6);
-    l.position.set(1.5, 3, 3);
-    sahne.add(l);
-    kamera = new THREE.PerspectiveCamera(32, 220 / 250, 0.1, 20);
-    kamera.position.set(0, 1.45, 2.9);
-    kamera.lookAt(0, 1.2, 0);
-    // Sürükleyerek döndür
-    let surukle = null;
-    kap.addEventListener('pointerdown', e => (surukle = e.clientX));
-    window.addEventListener('pointermove', e => {
-      if (surukle === null) return;
-      aci += (e.clientX - surukle) * 0.01;
-      surukle = e.clientX;
-    });
-    window.addEventListener('pointerup', () => (surukle = null));
-    let onceki = performance.now();
-    const ciz = () => {
-      if ($('giydirPaneli').hidden) return;
-      const simdi = performance.now();
-      const dt = Math.min(0.1, (simdi - onceki) / 1000);
-      onceki = simdi;
-      if (model) {
-        Karakterler.guncelle(model, simdi / 1000, dt);
-        model.kok.rotation.y = aci + Math.sin(simdi / 1500) * 0.35;
-      }
-      renderer.render(sahne, kamera);
-      requestAnimationFrame(ciz);
-    };
-    onizlemeKur.ciz = ciz;
-  }
-
-  function modeliYenile() {
-    if (model) sahne.remove(model.kok);
-    model = Karakterler.yap(aktifTur, { kiyafet: kiyafet(aktifTur) });
-    model.elKartlari.visible = false;
-    sahne.add(model.kok);
-  }
+  // Önizleme ayrı bir pencere değil: menüde karşında oturan hayvanın kendisi giyinir (masa-ortak.js)
+  const modeliYenile = () => Ortak.menuSahnesi();
 
   function paneliCiz() {
     const k = kiyafet(aktifTur);
     const bilgi = Karakterler.BILGI[aktifTur];
-    $('giydirBaslik').textContent = `🎨 ${bilgi.emoji} ${bilgi.ad}`;
+    $('giydirBaslik').innerHTML = `${Ortak.yuz(aktifTur)} ${bilgi.ad}`;
     const satir = (anahtar, ad) => `<div class="giySatir"><span>${ad}</span><div>`
       + Karakterler.RENKLER[anahtar].map(r => `<button class="renk${k[anahtar] === r ? ' secili' : ''}" style="background:${r}" data-anahtar="${anahtar}" data-deger="${r}"></button>`).join('')
       + '</div></div>';
@@ -84,10 +38,8 @@ const Giydir = (() => {
   function ac(tur) {
     aktifTur = tur;
     $('giydirPaneli').hidden = false;
-    onizlemeKur();
-    modeliYenile();
+    Ortak.giydirAc(true);
     paneliCiz();
-    onizlemeKur.ciz();
   }
 
   $('giydirSecenekler').addEventListener('click', e => {
@@ -107,7 +59,7 @@ const Giydir = (() => {
     paneliCiz();
     degisti();
   });
-  $('giydirKapat').addEventListener('click', () => ($('giydirPaneli').hidden = true));
+  $('giydirKapat').addEventListener('click', () => { $('giydirPaneli').hidden = true; Ortak.giydirAc(false); });
   $('giydirBtn').addEventListener('click', () => ac(ui.karakter));
 
   // Odadaysak yeni kıyafeti oda sahibine bildir
@@ -122,11 +74,12 @@ const Giydir = (() => {
     try { a = JSON.parse(localStorage.getItem(AYAR_ANAHTAR)); } catch (e) { /* yok */ }
     return { deste: ['kisa', 'orta', 'tam'].includes(a?.deste) ? a.deste : 'kisa', el: [3, 5, 7].includes(+a?.el) ? +a.el : 5 };
   }
-  const motorAyari = () => ayar();
+  const motorAyari = () => ({ ...ayar(), domates: Ortak.domatesAyari() });
   function ayarlariCiz(kilitli, disaridan) {
     const a = disaridan || ayar();
     document.querySelectorAll('input[name="deste"]').forEach(r => { r.checked = r.value === a.deste; r.disabled = !!kilitli; });
     document.querySelectorAll('input[name="elSayisi"]').forEach(r => { r.checked = +r.value === +a.el; r.disabled = !!kilitli; });
+    Ortak.domatesAyarCiz(kilitli, disaridan?.domates);
     $('ayarNotu').textContent = kilitli ? 'Ayarları oda sahibi seçer.' : '';
   }
   document.querySelectorAll('input[name="deste"], input[name="elSayisi"]').forEach(el => el.addEventListener('change', () => {

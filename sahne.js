@@ -1,1471 +1,216 @@
 // =============================================================
-// Papaz Kimde - 3D sahne (Three.js)
-// Western saloonu: tahta zemin ve duvarlar, sallanan kapılar + tabela, bar tezgâhı ve şişeler,
-// piyano, "ARANIYOR" afişleri, tavandan sarkan lambalar. Ortada kare masa, dört tarafında
-// hayvan kovboylar, herkesin önünde yanan bir mum. Mum, sahibi ölünce söner.
-// Kamera benim gözümdür (birinci şahıs): fare/parmakla sağa sola bakılır.
-// Koltuklar ekrana göre: 0 ben (+z), 1 sağ (+x), 2 karşı (-z), 3 sol (-x).
+// Papaz Kimde - 3D sahne: eldeki yelpazeler, dağıtma, çiftlerin ortaya atılması, yanındakinin elinden pençeyle kart çekme,
+// kartın üstünde yaşayan papaz, el sonunda surata inen kart ve yüzde kalan is damgası.
+// Oda, hayvanlar, mumlar, kamera ve domates ortak dosyadan gelir (sofra.js).
 // =============================================================
-
 const Sahne = (() => {
-  const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-  const MASA_Y = 0.92, MASA_YARI = 1.12, OTURMA = 1.78;
-  const KART_G = 0.17, KART_Y = 0.25;
-  let renderer, sahne, kamera, saat;
-  let koltuklar = [];     // koltuk -> { k: karakter | null, mum, isik, alev, aci, no }
-  let noKoltuk = {};      // oyuncu no -> koltuk
-  let benimNo = 0;
-  let yigin, acikGrup, tabanca, tabancaIsik, flasIsigi;
-  const animler = [];
-  const bakis = { yaw: 0, pitch: 0, hedefYaw: 0, hedefPitch: 0 };
-  let titreme = 0, oldum = 0, olumSure = 0;
-  let kartDoku = {}, sirtMalzeme;
-  let etiketGuncelle = () => {};
+  const T = THREE, S = Sofra, K = Karakterler, { sin, cos, PI, min, max, abs, exp, sqrt, random, hypot, floor, atan2 } = Math, V3 = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), { yum, kar, yak, kis } = S, arasi = (a, b) => a + random() * (b - a);
+  const Y = Salon.MASA_Y, KALIN = 0.00055, { EN, BOY } = Kart, PAPAZ = 'P♠', XE = V3(1, 0, 0), YE = V3(0, 1, 0), _q1 = new T.Quaternion(), _q2 = new T.Quaternion(), _q3 = new T.Quaternion(), _e = new T.Euler(), _v = V3(), _v2 = V3(), _v3 = V3(), resimler = {};
+  // motorun harfleri → kartın üstündeki Türkçe harfler (papaz, kız, vale); tek papaz hep maça papazıdır
+  const anahtar = k => (k.r === 'K' ? PAPAZ : (({ Q: 'K', J: 'V' })[k.r] || k.r) + k.s);
+  // masada yatan kart: Ry(yön) · Rx(-90°) · Ry(180° kapalıyken)
+  const yatik = (yaw, acik, q = new T.Quaternion()) => q.setFromAxisAngle(YE, yaw).multiply(_q1.setFromAxisAngle(XE, -PI / 2)).multiply(_q2.setFromAxisAngle(YE, PI * (1 - acik)));
+  const yer = m => { m.updateWorldMatrix(true, false); const p = V3(), q = new T.Quaternion(), s = V3(); m.matrixWorld.decompose(p, q, s); return { p, q, b: s.x }; };
+  const yakV = (v, h, yari, dt) => v.lerp(h, 1 - exp(-dt * 0.6931 / yari)), kam = () => S.kam, kamYon = (x, y, z) => V3(x, y, z).applyQuaternion(kam().quaternion);
+  let yel = [], yigin = [], dag = null, cek = null, gosteri = null, deste = null, sonOyuncular = [];
+  const dur = { N: -1, H: -1, gez: -1 };      // N çekiyor, H'nin elinden; gez: üstünde gezinilen kart
 
-  // ---------- Yardımcılar ----------
-  function dokuKanvas(gen, yuk, ciz, tekrar) {
-    const c = document.createElement('canvas');
-    c.width = gen;
-    c.height = yuk;
-    ciz(c.getContext('2d'), gen, yuk);
-    const d = new THREE.CanvasTexture(c);
-    d.colorSpace = THREE.SRGBColorSpace;
-    d.anisotropy = 4;
-    if (tekrar) {
-      d.wrapS = d.wrapT = THREE.RepeatWrapping;
-      d.repeat.set(...tekrar);
-    }
-    return d;
+  // ================= Yelpazeler (öteki oyuncular) =================
+  const yelAl = no => (yel[no] ??= { L: [], ac: 0, hac: 0, yem: null, gez: -1, kar: 0 }), sayiYaz = no => { const p = S.kisiler[no]; if (p) p.k.kartSayisi = yelAl(no).L.length; };
+  function yelEkle(no, nereden) {      // nereden: kartın dünyadaki yeri; oradan yerine kayar
+    const p = S.kisiler[no], y = yelAl(no), g = p.k.elKartlari, m = Kart.mesh('sirt'); g.add(m); const c = { m, k: 0, ilk: !nereden }; if (nereden) { g.updateWorldMatrix(true, false); m.position.copy(g.worldToLocal(_v.copy(nereden.p))); m.quaternion.copy(g.getWorldQuaternion(_q1).invert().multiply(nereden.q)); } y.L.push(c); sayiYaz(no); return c;
   }
-  const mat = (renk, ek = {}) => new THREE.MeshStandardMaterial({ color: renk, roughness: 0.8, ...ek });
-  function kutu(g, y, d, malzeme, x, yy, z, ust = sahne) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(g, y, d), malzeme);
-    m.position.set(x, yy, z);
-    m.castShadow = m.receiveShadow = true;
-    ust.add(m);
-    return m;
+  function yelCikar(no, i) { const y = yelAl(no), [c] = y.L.splice(i, 1), w = yer(c.m); c.m.removeFromParent(); sayiYaz(no); return w; }
+  function yelKare(no, dt) {
+    const y = yel[no], n = y?.L.length; if (!n) return; y.ac = yak(y.ac, y.hac, 0.14, dt); if (y.kar > 0) y.kar = max(0, y.kar - dt / 0.62); const w = 1 - y.kar, kap = y.kar > 0 ? yum(0, 0.22, w) * (1 - yum(0.76, 1, w)) : 0, ac = kar(min(0.17, 1.15 / max(1, n - 1)), min(0.21, 1.70 / max(1, n - 1)), y.ac) * (1 - 0.90 * kap), R = kar(0.115, 0.150, y.ac), e = 1 - exp(-dt * 14);
+    y.L.forEach((c, i) => { const a = (i - (n - 1) / 2) * ac, h = (y.yem === i ? 0.030 : 0) + (y.gez === i ? 0.017 : 0) + kap * 0.050 * max(0, sin(w * PI * 7 + i * 2.4)); c.k = yak(c.k, h, 0.05, dt); _v.set(sin(a) * (R + c.k), cos(a) * (R + c.k) - R + 0.050, i * 0.0009); _q3.setFromEuler(_e.set(0, 0.05, -a)); if (c.ilk) { c.ilk = false; c.m.position.copy(_v); c.m.quaternion.copy(_q3); } else { c.m.position.lerp(_v, e); c.m.quaternion.slerp(_q3, e); } });
+  }
+  function karistir(no) { if (no !== S.ben) yelAl(no).kar = 1; else S.elim.kart.forEach((q, i) => S.canlan(0.45, u => { q.vur = 0.045 * sin(u * PI) * (i % 2 ? 1 : 0.35); }, () => { q.vur = 0; }, i * 0.02)); }
+  // sahnedeki kart sayıları oyundakiyle aynı olsun (yeni bağlanan, atlanan animasyon)
+  function kartSayilari(oyuncular, bos) {
+    sonOyuncular = oyuncular || []; if (dag) return; sonOyuncular.forEach(o => { const p = S.kisiler[o.no]; if (!p || o.no === S.ben) return; const y = yelAl(o.no); y.yem = o.yem; let f = (bos ? 0 : o.kartSayisi) - y.L.length; if (gosteri?.no === o.no) f = 0; while (f-- > 0) yelEkle(o.no); while (++f < 0) yelCikar(o.no, y.L.length - 1); });
   }
 
-  // Tahta dokusu
-  function tahtaDoku(renk1, renk2, tekrar, dikey) {
-    return dokuKanvas(256, 256, (g, w, h) => {
-      const n = 6;
-      for (let i = 0; i < n; i++) {
-        const t = Math.random();
-        g.fillStyle = `color-mix(in srgb, ${renk1} ${Math.round(t * 100)}%, ${renk2})`;
-        if (dikey) g.fillRect((i * w) / n, 0, w / n, h);
-        else g.fillRect(0, (i * h) / n, w, h / n);
-        // damarlar
-        g.strokeStyle = 'rgba(40,20,5,.18)';
-        for (let k = 0; k < 6; k++) {
-          g.beginPath();
-          const a = (i + Math.random()) * (dikey ? w : h) / n;
-          if (dikey) { g.moveTo(a, 0); g.bezierCurveTo(a + 4, h / 3, a - 4, (2 * h) / 3, a, h); }
-          else { g.moveTo(0, a); g.bezierCurveTo(w / 3, a + 4, (2 * w) / 3, a - 4, w, a); }
-          g.stroke();
-        }
-        g.fillStyle = 'rgba(20,10,0,.55)';
-        if (dikey) g.fillRect((i * w) / n, 0, 2, h);
-        else g.fillRect(0, (i * h) / n, w, 2);
-      }
-    }, tekrar);
-  }
-
-  // ---------- Kart görselleri (hem 3D hem ekrandaki el için) ----------
-  const KART_RENK = { P: '#8a1c1c', K: '#7a2a6e', A: '#1d3f7a', J: '#1f6b2c' };
-  const KART_YAZI = { P: 'P', K: 'K', A: 'A', J: '★' };
-  const KART_ADI = { P: 'PAPAZ', K: 'KIZ', A: 'AS', J: 'JOKER' };
-  function kartCiz(g, w, h, tur) {
-    g.fillStyle = '#f3e6c4';
-    g.beginPath();
-    g.roundRect(0, 0, w, h, w * 0.08);
-    g.fill();
-    g.strokeStyle = KART_RENK[tur];
-    g.lineWidth = w * 0.035;
-    g.strokeRect(w * 0.07, w * 0.07, w - w * 0.14, h - w * 0.14);
-    g.lineWidth = w * 0.012;
-    g.strokeRect(w * 0.11, w * 0.11, w - w * 0.22, h - w * 0.22);
-    g.fillStyle = KART_RENK[tur];
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    // Köşe harfleri
-    g.font = `900 ${w * 0.17}px Georgia, serif`;
-    g.fillText(KART_YAZI[tur], w * 0.21, w * 0.24);
-    g.save();
-    g.translate(w * 0.79, h - w * 0.24);
-    g.rotate(Math.PI);
-    g.fillText(KART_YAZI[tur], 0, 0);
-    g.restore();
-    // Ortadaki resim
-    const cx = w / 2, cy = h * 0.46;
-    g.save();
-    g.translate(cx, cy);
-    if (tur === 'P') {         // taç
-      g.beginPath();
-      g.moveTo(-w * 0.26, w * 0.12);
-      g.lineTo(-w * 0.26, -w * 0.12); g.lineTo(-w * 0.13, w * 0.0); g.lineTo(0, -w * 0.2);
-      g.lineTo(w * 0.13, 0); g.lineTo(w * 0.26, -w * 0.12); g.lineTo(w * 0.26, w * 0.12); g.closePath();
-      g.fill();
-      g.fillStyle = '#e8b830';
-      [-0.26, 0, 0.26].forEach((x, i) => { g.beginPath(); g.arc(x * w, (i === 1 ? -0.2 : -0.12) * w, w * 0.035, 0, 7); g.fill(); });
-    } else if (tur === 'K') {  // gül
-      for (let i = 0; i < 5; i++) {
-        g.beginPath();
-        g.ellipse(Math.cos(i * 1.256) * w * 0.08, Math.sin(i * 1.256) * w * 0.08 - w * 0.04, w * 0.1, w * 0.07, i * 1.256, 0, 7);
-        g.fill();
-      }
-      g.fillStyle = '#f3e6c4';
-      g.beginPath(); g.arc(0, -w * 0.04, w * 0.04, 0, 7); g.fill();
-      g.strokeStyle = '#2f6b2a'; g.lineWidth = w * 0.03;
-      g.beginPath(); g.moveTo(0, w * 0.06); g.quadraticCurveTo(w * 0.04, w * 0.16, 0, w * 0.25); g.stroke();
-    } else if (tur === 'A') {  // şerif yıldızı
-      g.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 ? w * 0.11 : w * 0.26, a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-        g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      g.closePath();
-      g.fill();
-      g.fillStyle = '#f3e6c4';
-      g.beginPath(); g.arc(0, 0, w * 0.06, 0, 7); g.fill();
-    } else {                   // joker: kovboy şapkalı kafatası
-      g.beginPath(); g.arc(0, w * 0.03, w * 0.17, 0, 7); g.fill();
-      g.fillRect(-w * 0.1, w * 0.12, w * 0.2, w * 0.12);
-      g.fillStyle = '#f3e6c4';
-      [-1, 1].forEach(y => { g.beginPath(); g.arc(y * w * 0.07, w * 0.03, w * 0.05, 0, 7); g.fill(); });
-      for (let i = -1; i <= 1; i++) g.fillRect(i * w * 0.06 - w * 0.012, w * 0.15, w * 0.024, w * 0.09);
-      g.fillStyle = KART_RENK.J;
-      g.beginPath(); g.ellipse(0, -w * 0.12, w * 0.3, w * 0.05, 0, 0, 7); g.fill();
-      g.fillRect(-w * 0.13, -w * 0.3, w * 0.26, w * 0.18);
-    }
-    g.restore();
-    g.font = `800 ${w * 0.11}px Georgia, serif`;
-    g.fillStyle = KART_RENK[tur];
-    g.fillText(KART_ADI[tur], cx, h * 0.8);
-  }
-  function sirtCiz(g, w, h) {
-    g.fillStyle = '#6e1f1a';
-    g.beginPath(); g.roundRect(0, 0, w, h, w * 0.08); g.fill();
-    g.strokeStyle = '#e6c27a';
-    g.lineWidth = w * 0.03;
-    g.strokeRect(w * 0.08, w * 0.08, w - w * 0.16, h - w * 0.16);
-    g.fillStyle = 'rgba(230,194,122,.35)';
-    for (let x = 0; x < w; x += w * 0.1) for (let y = 0; y < h; y += w * 0.1) if (((x + y) / (w * 0.1)) % 2 < 1) g.fillRect(x, y, w * 0.05, w * 0.05);
-    // ortada mum
-    g.fillStyle = '#f3e6c4';
-    g.fillRect(w * 0.44, h * 0.45, w * 0.12, h * 0.25);
-    g.fillStyle = '#ffb02e';
-    g.beginPath(); g.ellipse(w * 0.5, h * 0.38, w * 0.06, h * 0.07, 0, 0, 7); g.fill();
-  }
-  const KIRMIZI = ['♥', '♦'];
-  function iskambilCiz(g, w, h, anahtar) {
-    const rr = anahtar.slice(0, -1), su = anahtar.slice(-1);
-    const renk = KIRMIZI.includes(su) ? '#b3261e' : '#1a1a1a';
-    g.fillStyle = '#fbf6e8';
-    g.beginPath(); g.roundRect(0, 0, w, h, w * 0.08); g.fill();
-    g.strokeStyle = '#c9bb98'; g.lineWidth = w * 0.02; g.stroke();
-    g.fillStyle = renk;
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    const yaz = rr === 'K' ? 'P' : rr === 'Q' ? 'K' : rr === 'J' ? 'V' : rr;   // Türkçe: Papaz, Kız, Vale
-    // Köşeler
-    g.font = `900 ${w * 0.16}px Georgia, serif`;
-    g.fillText(yaz, w * 0.15, w * 0.17);
-    g.font = `${w * 0.14}px serif`;
-    g.fillText(su, w * 0.15, w * 0.34);
-    g.save(); g.translate(w * 0.85, h - w * 0.17); g.rotate(Math.PI);
-    g.font = `900 ${w * 0.16}px Georgia, serif`; g.fillText(yaz, 0, 0);
-    g.font = `${w * 0.14}px serif`; g.fillText(su, 0, w * 0.17);
-    g.restore();
-    if (rr === 'K') {
-      // PAPAZ: kırmızı-altın çerçeve, taçlı bıyıklı yüz
-      g.strokeStyle = '#b3261e'; g.lineWidth = w * 0.03;
-      g.strokeRect(w * 0.22, h * 0.17, w * 0.56, h * 0.66);
-      g.fillStyle = '#f2d27a';
-      g.beginPath();
-      g.moveTo(w * 0.3, h * 0.36); g.lineTo(w * 0.3, h * 0.25); g.lineTo(w * 0.4, h * 0.31); g.lineTo(w * 0.5, h * 0.22);
-      g.lineTo(w * 0.6, h * 0.31); g.lineTo(w * 0.7, h * 0.25); g.lineTo(w * 0.7, h * 0.36); g.closePath(); g.fill();
-      g.fillStyle = '#f0c8a0'; g.beginPath(); g.arc(w * 0.5, h * 0.47, w * 0.15, 0, 7); g.fill();
-      g.fillStyle = '#1a1a1a';
-      g.beginPath(); g.arc(w * 0.44, h * 0.45, w * 0.022, 0, 7); g.arc(w * 0.56, h * 0.45, w * 0.022, 0, 7); g.fill();
-      g.beginPath(); g.ellipse(w * 0.44, h * 0.52, w * 0.07, w * 0.025, 0.3, 0, 7); g.ellipse(w * 0.56, h * 0.52, w * 0.07, w * 0.025, -0.3, 0, 7); g.fill();
-      g.fillStyle = renk;
-      g.font = `900 ${w * 0.13}px Georgia, serif`;
-      g.fillText('PAPAZ', w * 0.5, h * 0.72);
-    } else if (['J', 'Q'].includes(rr)) {
-      g.strokeStyle = renk; g.lineWidth = w * 0.015;
-      g.strokeRect(w * 0.24, h * 0.2, w * 0.52, h * 0.6);
-      g.font = `900 ${w * 0.32}px Georgia, serif`;
-      g.fillText(yaz, w * 0.5, h * 0.44);
-      g.font = `${w * 0.18}px serif`;
-      g.fillText(su, w * 0.5, h * 0.64);
-    } else {
-      g.font = `${rr === 'A' ? w * 0.45 : w * 0.34}px serif`;
-      g.fillText(su, w * 0.5, h * 0.5);
-      if (rr !== 'A') { g.font = `900 ${w * 0.15}px Georgia, serif`; g.fillText(rr, w * 0.5, h * 0.72); }
-    }
-  }
-  function kartDokusu(anahtar) {
-    if (!kartDoku[anahtar]) kartDoku[anahtar] = dokuKanvas(200, 294, (g, w, h) => iskambilCiz(g, w, h, anahtar));
-    return kartDoku[anahtar];
-  }
-  // Ekrandaki el için kart resmi (data URL)
-  const resimOnbellek = {};
-  function kartResmi(tur) {
-    if (!resimOnbellek[tur]) {
-      const c = document.createElement('canvas');
-      c.width = 200; c.height = 294;
-      const g = c.getContext('2d');
-      if (tur === 'sirt') sirtCiz(g, 200, 294); else if (/[♠♥♦♣]$/.test(tur)) iskambilCiz(g, 200, 294, tur); else kartCiz(g, 200, 294, tur);
-      resimOnbellek[tur] = c.toDataURL();
-    }
-    return resimOnbellek[tur];
-  }
-
-  // ---------- Kurulum ----------
-  function baslat(kap) {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    kap.appendChild(renderer.domElement);
-    sahne = new THREE.Scene();
-    sahne.background = new THREE.Color(0x3a2416);
-    sahne.fog = new THREE.Fog(0x3a2416, 9, 18);
-    kamera = new THREE.PerspectiveCamera(60, 1, 0.05, 60);
-    saat = new THREE.Clock();
-
-    // Işıklar: sıcak, loş ama karanlık değil
-    sahne.add(new THREE.HemisphereLight(0xffe2b8, 0x4a2a14, 1.25));
-    const tepe = new THREE.SpotLight(0xffd59a, 30, 9, 0.75, 0.55, 1.4);
-    tepe.position.set(0, 3.6, 0);
-    tepe.target.position.set(0, 0, 0);
-    tepe.castShadow = true;
-    tepe.shadow.mapSize.set(1024, 1024);
-    tepe.shadow.bias = -0.0005;
-    sahne.add(tepe, tepe.target);
-    flasIsigi = new THREE.PointLight(0xffe0a0, 0, 6);
-    sahne.add(flasIsigi);
-
-    // Kart dokuları
-    ['P', 'K', 'A', 'J'].forEach(t => (kartDoku[t] = dokuKanvas(200, 294, (g, w, h) => kartCiz(g, w, h, t))));
-    kartDoku.sirt = dokuKanvas(200, 294, sirtCiz);
-    sirtMalzeme = mat('#ffffff', { map: kartDoku.sirt, roughness: 0.6 });
-
-    odaKur();
-    masaKur();
-    yigin = new THREE.Group();
-    acikGrup = new THREE.Group();
-    sahne.add(yigin, acikGrup);
-    tabancaKur();
-
-    boyutla();
-    window.addEventListener('resize', boyutla);
-    bakisDinle();
-    renderer.setAnimationLoop(kare);
-  }
-
-  function boyutla() {
-    const w = window.innerWidth, h = window.innerHeight;
-    renderer.setSize(w, h);
-    kamera.aspect = w / h;
-    kamera.fov = w / h < 0.6 ? 100 : w / h < 0.8 ? 90 : w / h < 1.5 ? 70 : 62;
-    kamera.updateProjectionMatrix();
-  }
-
-  function odaKur() {
-    const zemin = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), mat('#ffffff', { map: tahtaDoku('#8a5a32', '#6a4024', [6, 6]) }));
-    zemin.rotation.x = -Math.PI / 2;
-    zemin.receiveShadow = true;
-    sahne.add(zemin);
-    const duvarDoku = tahtaDoku('#9a6a3e', '#7a4c2a', [5, 2], true);
-    const duvar = mat('#ffffff', { map: duvarDoku });
-    const D = 6, Y = 4.4;
-    // Karşı duvar kapı boşluğu bırakılarak üç parça: sol, sağ, kapının üstü
-    const K = 0.9, KY = 2.6;
-    [[-(D + K) / 2, D - K, Y / 2, Y], [(D + K) / 2, D - K, Y / 2, Y], [0, 2 * K, (KY + Y) / 2, Y - KY]].forEach(([x, g, y, h]) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(g, h), mat('#ffffff', { map: duvarDoku.clone() }));
-      m.material.map.repeat.set((5 * g) / (2 * D), (2 * h) / Y);
-      m.material.map.needsUpdate = true;
-      m.position.set(x, y, -D);
-      m.receiveShadow = true;
-      sahne.add(m);
-    });
-    [[0, D, Math.PI], [-D, 0, Math.PI / 2], [D, 0, -Math.PI / 2]].forEach(([x, z, r]) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * D, Y), duvar);
-      m.position.set(x, Y / 2, z);
-      m.rotation.y = r;
-      m.receiveShadow = true;
-      sahne.add(m);
-      // Duvar dibi süpürgelik
-      const s = kutu(2 * D, 0.25, 0.06, mat('#4a2a14'), 0, 0.12, 0, sahne);
-      s.position.set(x + Math.sin(r) * 0.03, 0.12, z + Math.cos(r) * 0.03);
-      s.rotation.y = r;
-    });
-    // Tavan ve kirişler
-    const tavan = new THREE.Mesh(new THREE.PlaneGeometry(2 * D, 2 * D), mat('#5a3a20'));
-    tavan.rotation.x = Math.PI / 2;
-    tavan.position.y = Y;
-    sahne.add(tavan);
-    for (let x = -4.5; x <= 4.5; x += 1.5) kutu(0.18, 0.22, 2 * D, mat('#4a2c16'), x, Y - 0.11, 0);
-
-    // Karşı duvarda sallanan kapılar ve tabela (oyuncunun tam karşısı)
-    disariKur(D);
-    kutu(0.14, 2.7, 0.14, mat('#4a2a14'), -0.95, 1.35, -D + 0.07);
-    kutu(0.14, 2.7, 0.14, mat('#4a2a14'), 0.95, 1.35, -D + 0.07);
-    kutu(2.04, 0.16, 0.14, mat('#4a2a14'), 0, 2.68, -D + 0.07);
-    const kapiDoku = tahtaDoku('#b07a44', '#8a5a30', [1, 1], true);
-    window.__kapilar = [-1, 1].map(y => {
-      const mentese = new THREE.Group();
-      mentese.position.set(y * 0.86, 1.25, -D + 0.12);
-      sahne.add(mentese);
-      const k = kutu(0.85, 1.1, 0.05, mat('#ffffff', { map: kapiDoku }), -y * 0.425, 0, 0, mentese);
-      // kapı kanadının üstü dalgalı görünsün diye üstte ince çıta
-      kutu(0.85, 0.06, 0.07, mat('#5a3417'), -y * 0.425, 0.55, 0, mentese);
-      kutu(0.85, 0.06, 0.07, mat('#5a3417'), -y * 0.425, -0.55, 0, mentese);
-      k.userData.y = y;
-      return mentese;
-    });
-    const tabela = dokuKanvas(512, 128, (g, w, h) => {
-      g.fillStyle = '#3a1f0e'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#d9a35a'; g.lineWidth = 8; g.strokeRect(8, 8, w - 16, h - 16);
-      g.fillStyle = '#f3d08a'; g.font = '900 64px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText('S A L O O N', w / 2, h / 2 + 4);
-    });
-    const tab = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), mat('#ffffff', { map: tabela }));
-    tab.position.set(0, 3.2, -D + 0.04);
-    sahne.add(tab);
-
-    // Sol duvar: bar tezgâhı, raflar, şişeler
-    const tezgah = mat('#6a3a1a');
-    kutu(0.7, 1.15, 5, tezgah, -D + 1.4, 0.575, 0.2);
-    kutu(0.85, 0.08, 5.1, mat('#3a1f0e'), -D + 1.4, 1.17, 0.2);
-    [1.5, 2.2].forEach(y => kutu(0.35, 0.05, 4.2, mat('#4a2a14'), -D + 0.2, y, 0.2));
-    const siseRenk = ['#2f6b2a', '#7a3a10', '#8a1c1c', '#c9a25a', '#2a4a6b'];
-    for (let i = 0; i < 18; i++) {
-      const y = i < 9 ? 1.5 : 2.2, z = -1.6 + (i % 9) * 0.45;
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.3, 10), mat(siseRenk[i % 5], { roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.85 }));
-      s.position.set(-D + 0.2, y + 0.18, z);
-      sahne.add(s);
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.1, 8), s.material);
-      b.position.set(-D + 0.2, y + 0.38, z);
-      sahne.add(b);
-    }
-    // Tezgâh üstünde birkaç bardak
-    for (let i = 0; i < 4; i++) {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.11, 10), mat('#d8e6e6', { transparent: true, opacity: 0.55, roughness: 0.1 }));
-      b.position.set(-D + 1.35, 1.27, -1 + i * 0.7);
-      sahne.add(b);
-    }
-    // Ayna (barın arkasında)
-    const ayna = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.9), mat('#9fb4b8', { roughness: 0.15, metalness: 0.6 }));
-    ayna.position.set(-D + 0.02, 3.0, 0.2);
-    ayna.rotation.y = Math.PI / 2;
-    sahne.add(ayna);
-
-    // Sağ duvar: piyano ve "ARANIYOR" afişleri
-    const piyano = mat('#2a160c');
-    kutu(1.6, 1.3, 0.6, piyano, D - 0.4, 0.65, 1.2).rotation.y = -Math.PI / 2;
-    kutu(1.5, 0.1, 0.25, mat('#f0ead8'), D - 0.75, 0.85, 1.2).rotation.y = -Math.PI / 2;
-    const afis = isim => dokuKanvas(200, 270, (g, w, h) => {
-      g.fillStyle = '#e8d3a2'; g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(120,80,30,.25)'; for (let i = 0; i < 40; i++) g.fillRect(Math.random() * w, Math.random() * h, 8, 8);
-      g.fillStyle = '#3a200e'; g.textAlign = 'center'; g.font = '900 30px Georgia, serif';
-      g.fillText('ARANIYOR', w / 2, 40);
-      g.strokeStyle = '#3a200e'; g.lineWidth = 3; g.strokeRect(35, 58, 130, 120);
-      g.font = '70px serif'; g.fillText(isim, w / 2, 145);
-      g.font = '700 22px Georgia, serif'; g.fillText('YALANCI', w / 2, 210);
-      g.font = '800 26px Georgia, serif'; g.fillText('$ 500', w / 2, 245);
-    });
-    [['🦝', -1.2], ['🐸', 0], ['🐓', -2.6]].forEach(([e, z]) => {
-      const a = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.8), mat('#ffffff', { map: afis(e) }));
-      a.position.set(D - 0.02, 2.2, z);
-      a.rotation.y = -Math.PI / 2;
-      a.rotation.z = (Math.random() - 0.5) * 0.12;
-      sahne.add(a);
-    });
-    // Arka duvarda (benim arkam) boynuzlu kafatası süsü yerine büyük bir saat :)
-    const saatDoku = dokuKanvas(128, 128, (g, w) => {
-      g.fillStyle = '#f3e6c4'; g.beginPath(); g.arc(w / 2, w / 2, w / 2 - 4, 0, 7); g.fill();
-      g.strokeStyle = '#3a200e'; g.lineWidth = 6; g.stroke();
-      g.lineWidth = 4; g.beginPath(); g.moveTo(w / 2, w / 2); g.lineTo(w / 2, 22); g.moveTo(w / 2, w / 2); g.lineTo(w - 36, w / 2); g.stroke();
-    });
-    const sa = new THREE.Mesh(new THREE.CircleGeometry(0.4, 24), mat('#ffffff', { map: saatDoku }));
-    sa.position.set(0, 3, D - 0.02);
-    sa.rotation.y = Math.PI;
-    sahne.add(sa);
-
-    // Tavandan sarkan gaz lambaları (köşelerde, sıcak ışık)
-    [[-3.2, -3.2], [3.2, -3.2], [-3.2, 3.2], [3.2, 3.2]].forEach(([x, z]) => {
-      const zincir = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.9, 4), mat('#222'));
-      zincir.position.set(x, Y - 0.45, z);
-      sahne.add(zincir);
-      const l = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), new THREE.MeshBasicMaterial({ color: 0xffd28a }));
-      l.position.set(x, Y - 1, z);
-      sahne.add(l);
-      const isik = new THREE.PointLight(0xffb866, 6, 7, 1.6);
-      isik.position.set(x, Y - 1.1, z);
-      sahne.add(isik);
-    });
-  }
-
-  // Kapının dışı: güneşli çöl, uzakta kızıl kayalıklar, ara sıra yuvarlanan diken otu
-  let dikenOtu = null;
-  function disariKur(D) {
-    const kum = new THREE.Mesh(new THREE.PlaneGeometry(40, 16), new THREE.MeshBasicMaterial({ color: 0xe0b878, fog: false }));
-    kum.rotation.x = -Math.PI / 2;
-    kum.position.set(0, -0.01, -D - 8);
-    sahne.add(kum);
-    const gok = dokuKanvas(512, 256, (g, w, h) => {
-      const gr = g.createLinearGradient(0, 0, 0, h);
-      gr.addColorStop(0, '#7ab8e8');
-      gr.addColorStop(0.62, '#f3d9a8');
-      gr.addColorStop(0.63, '#d9a466');
-      gr.addColorStop(1, '#e0b878');
-      g.fillStyle = gr;
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = '#b5552e';
-      [[30, 120, 70], [150, 135, 50], [300, 112, 110], [430, 128, 60]].forEach(([x, y, gen]) => {
-        g.beginPath();
-        g.moveTo(x - 14, 162);
-        g.lineTo(x, y);
-        g.lineTo(x + gen, y);
-        g.lineTo(x + gen + 16, 162);
-        g.fill();
-      });
-      g.fillStyle = '#4a7a3a';
-      g.fillRect(222, 120, 9, 50);
-      g.fillRect(212, 132, 8, 18);
-      g.fillRect(233, 128, 8, 16);
-      g.fillStyle = '#fff6d0';
-      g.beginPath(); g.arc(400, 40, 18, 0, 7); g.fill();
-    });
-    const arka = new THREE.Mesh(new THREE.PlaneGeometry(40, 12), new THREE.MeshBasicMaterial({ map: gok, fog: false }));
-    arka.position.set(0, 3.6, -D - 14);
-    sahne.add(arka);
-    dikenOtu = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), new THREE.MeshBasicMaterial({ color: 0x8a6a3a, wireframe: true, fog: false }));
-    dikenOtu.userData = { x: -30, sonraki: 6 };
-    dikenOtu.position.set(-30, 0.32, -D - 3.5);
-    sahne.add(dikenOtu);
-  }
-
-  function masaKur() {
-    // Kare masa: koyu yeşil çuha, ahşap kenar, kalın ayaklar; üstünde lamba
-    const cuha = dokuKanvas(256, 256, (g, w, h) => {
-      g.fillStyle = '#2e5a3a'; g.fillRect(0, 0, w, h);
-      for (let k = 0; k < 5000; k++) {
-        g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,20,5' : '90,140,90'},0.12)`;
-        g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
-      }
-    });
-    const ust = new THREE.Mesh(new THREE.BoxGeometry(MASA_YARI * 2, 0.06, MASA_YARI * 2), mat('#ffffff', { map: cuha, roughness: 0.95 }));
-    ust.position.y = MASA_Y - 0.03;
-    ust.receiveShadow = true;
-    sahne.add(ust);
-    const kenar = mat('#5a3014', { roughness: 0.5 });
-    [[0, MASA_YARI, 0], [0, -MASA_YARI, 0], [MASA_YARI, 0, 1], [-MASA_YARI, 0, 1]].forEach(([x, z, d]) => {
-      kutu(d ? 0.1 : MASA_YARI * 2 + 0.2, 0.1, d ? MASA_YARI * 2 + 0.2 : 0.1, kenar, x, MASA_Y - 0.01, z);
-    });
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([x, z]) => kutu(0.14, MASA_Y - 0.06, 0.14, kenar, x * (MASA_YARI - 0.15), (MASA_Y - 0.06) / 2, z * (MASA_YARI - 0.15)));
-    // Masanın tam üstündeki lamba
-    const lamba = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.3, 20, 1, true), mat('#2c4a2c', { side: THREE.DoubleSide }));
-    lamba.position.set(0, 3.05, 0);
-    sahne.add(lamba);
-    const ampul = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0c0 }));
-    ampul.position.set(0, 2.92, 0);
-    sahne.add(ampul);
-    const ip = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.3, 4), mat('#222'));
-    ip.position.set(0, 3.75, 0);
-    sahne.add(ip);
-  }
-
-  const KABZA = V(0, -0.1, -0.09);   // tabancada elin tuttuğu yer (kabza)
-  let KOL_X = -0.7, KOL_Y = 0.5;     // tabancayı tutan kolun duruşu
-  let elim = null, kapiAcik = 0;
-  function tabancaKur() {
-    // Altıpatlar: namlu, top (6 hazneli), kabza, tetik korkuluğu
-    tabanca = new THREE.Group();
-    const metal = mat('#55585e', { metalness: 0.8, roughness: 0.35 });
-    const ahsap = mat('#6b3a1a', { roughness: 0.6 });
-    const namlu = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 12), metal);
-    namlu.rotation.x = Math.PI / 2;
-    namlu.position.set(0, 0.03, 0.2);
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 6), metal);
-    top.rotation.x = Math.PI / 2;
-    top.position.set(0, 0.015, 0.01);
-    tabanca.userData.top = top;
-    const govde = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 0.12), metal);
-    govde.position.set(0, 0.02, 0.01);
-    const kabza = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.06), ahsap);
-    kabza.position.set(0, -0.07, -0.08);
-    kabza.rotation.x = -0.35;
-    const korkuluk = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.006, 6, 12, Math.PI), metal);
-    korkuluk.position.set(0, -0.025, 0.0);
-    korkuluk.rotation.set(0, Math.PI / 2, Math.PI);
-    [namlu, top, govde, kabza, korkuluk].forEach(m => { m.castShadow = true; tabanca.add(m); });
-    // Ağzında flaş
-    tabancaIsik = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffd060, transparent: true, opacity: 0 }));
-    tabancaIsik.position.set(0, 0.03, 0.4);
-    tabanca.add(tabancaIsik);
-    tabanca.scale.setScalar(0.75);
-    // Birinci şahısta tabancayı tutan kendi elim (kabzanın üstünde) ve kolum
-    elim = new THREE.Group();
-    const avuc = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), mat('#ffffff', { roughness: 0.9 }));
-    avuc.position.copy(KABZA);
-    avuc.scale.set(1.25, 1, 1.1);
-    const parmak = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.05, 3, 8), avuc.material);
-    parmak.position.set(0, -0.03, 0.0);
-    parmak.rotation.x = 1.2;
-    const kol = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.5, 4, 10), mat('#ffffff', { roughness: 0.9 }));
-    kol.position.set(0, -0.3, -0.3);
-    kol.rotation.x = -0.75;
-    elim.add(avuc, parmak, kol);
-    elim.visible = false;
-    tabanca.add(elim);
-    tabanca.visible = false;
-    sahne.add(tabanca);
-  }
-
-  // Herkesin kendi tabancası masada, önünde (mumun öbür yanında) durur. Ceza alan kendi tabancasını
-  // alır: masadaki tabanca gizlenir, yerine hareket eden tabanca oradan kalkar, iş bitince geri konur.
-  let aktifTabancaNo = null;
-  function masaTabancasiYap(kt) {
-    const t = tabanca.clone();
-    t.children.slice(5).forEach(c => t.remove(c));   // flaş ve el kopyalanmasın
-    t.scale.setScalar(0.75);
-    const a = koltukAcisi(kt.koltuk);
-    // Oyuncunun sağında (yan > 0 = o oyuncunun sağı), kabzası ona dönük, namlusu masanın ortasına
-    const ileri = MASA_YARI - 0.3, yan = 0.45;
-    t.position.set(Math.sin(a) * ileri + Math.cos(a) * yan, MASA_Y + 0.035, Math.cos(a) * ileri - Math.sin(a) * yan);
-    t.rotation.set(0, a + Math.PI + 0.5, Math.PI / 2);
-    t.traverse(m => m.isMesh && (m.castShadow = true));
-    sahne.add(t);
-    kt.tabanca = t;
-  }
-  function tabancaMasaya(hemen) {
-    const kt = koltuklar.find(k => k.no === aktifTabancaNo);
-    aktifTabancaNo = null;
-    if (!kt?.tabanca || hemen) {
-      tabanca.visible = false;
-      koltuklar.forEach(k => k.tabanca && (k.tabanca.visible = true));
-      return;
-    }
-    hedefle(tabanca, kt.tabanca.position, kt.tabanca.rotation, 0.8);
-    setTimeout(() => {
-      if (aktifTabancaNo !== null) return;   // bu arada yine kullanıldı
-      tabanca.visible = false;
-      kt.tabanca.visible = true;
-    }, 850);
-  }
-
-  // ---------- Koltuklar ve karakterler ----------
-  function koltukAcisi(koltuk) { return (koltuk * Math.PI) / 2; }
-  function koltukKonumu(koltuk, r = OTURMA, y = 0) {
-    const a = koltukAcisi(koltuk);
-    return V(Math.sin(a) * r, y, Math.cos(a) * r);
-  }
-
-  // oyuncular: [{ no, karakter, ad }], ben: benim no
-  function kur(oyuncular, ben) {
-    benimNo = ben;
-    koltuklar.forEach(kt => { if (kt.k) sahne.remove(kt.k.kok); sahne.remove(kt.mumGrup); if (kt.tabanca) sahne.remove(kt.tabanca); });
-    koltuklar = [];
-    noKoltuk = {};
-    const n = oyuncular.length;
-    oyuncular.forEach(p => {
-      // Benden başlayarak saat yönünde: 4 kişide 0,1,2,3; 2 kişide karşılıklı; 3 kişide sağ-karşı
-      const fark = (p.no - ben + n) % n;
-      const koltuk = n === 2 ? fark * 2 : n === 3 ? [0, 1, 3][fark] : fark;
-      noKoltuk[p.no] = koltuk;
-      const kt = { no: p.no, koltuk };
-      if (p.no !== ben) {
-        kt.k = Karakterler.yap(p.karakter, { kiyafet: p.kiyafet });
-        const pos = koltukKonumu(koltuk);
-        kt.k.kok.position.copy(pos);
-        kt.k.kok.rotation.y = koltukAcisi(koltuk) + Math.PI;
-        sahne.add(kt.k.kok);
-      }
-      // Mum: oyuncunun önünde, masanın kenarına yakın, solunda
-      kt.mumGrup = mumYap();
-      const a = koltukAcisi(koltuk);
-      // Mum oyuncunun solunda (tabanca sağında), yanındaki oyuncunun tabancasına da değmesin
-      const ileri = MASA_YARI - 0.27, yan = -0.6;
-      kt.mumGrup.position.set(Math.sin(a) * ileri + Math.cos(a) * yan, MASA_Y, Math.cos(a) * ileri - Math.sin(a) * yan);
-      sahne.add(kt.mumGrup);
-      koltuklar.push(kt);   // Papaz Kimde'de tabanca yok
-    });
-    yiginiTemizle();
-    efektleriTemizle();
-    dagitilan = null;
-    tabancaMasaya(true);
-    const benimOyuncu = oyuncular.find(p => p.no === ben);
-    const benimKarakter = benimOyuncu?.karakter;
-    elim.children.forEach((m, i) => m.material.color.set(i < 2 ? Karakterler.elRengi(benimKarakter) : benimOyuncu?.kiyafet?.gomlek || Karakterler.gomlekRengi(benimKarakter)));
-    gezginleriKur(oyuncular.map(p => p.karakter));
-    oldum = 0;
-    olumSure = 0;
-    titreme = 0;
-  }
-
-  function mumYap() {
-    const g = new THREE.Group();
-    const tabak = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.02, 16), mat('#8a6a3a', { metalness: 0.6, roughness: 0.4 }));
-    tabak.position.y = 0.01;
-    const govde = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.22, 12), mat('#f3ead2', { roughness: 0.9 }));
-    govde.position.y = 0.13;
-    // erimiş damlalar
-    const damla = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), govde.material);
-    damla.position.set(0.032, 0.2, 0.01);
-    damla.scale.y = 2;
-    const fitil = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.03, 4), mat('#222'));
-    fitil.position.y = 0.255;
-    const alev = new THREE.Group();
-    alev.position.y = 0.29;
-    const dis = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffa020, transparent: true, opacity: 0.9 }));
-    dis.scale.set(1, 2.1, 1);
-    const ic = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff6c0 }));
-    ic.scale.set(1, 1.8, 1);
-    ic.position.y = -0.008;
-    alev.add(dis, ic);
-    const isik = new THREE.PointLight(0xffa040, 1.4, 1.6, 1.8);
-    isik.position.y = 0.32;
-    [tabak, govde, damla].forEach(m => (m.castShadow = true));
-    g.add(tabak, govde, damla, fitil, alev, isik);
-    g.scale.setScalar(0.85);
-    g.userData = { alev, isik, yanik: 1, hedef: 1, duman: [] };
-    return g;
-  }
-
-  function mumSondur(no) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt) return;
-    kt.mumGrup.userData.hedef = 0;
-    // Duman
-    for (let i = 0; i < 6; i++) {
-      const d = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0x9a9a9a, transparent: true, opacity: 0.5, depthWrite: false }));
-      d.position.copy(kt.mumGrup.position).add(V(0, 0.3, 0));
-      sahne.add(d);
-      animEkle(2.4, (p, t) => {
-        d.position.y = kt.mumGrup.position.y + 0.3 + p * 0.8;
-        d.position.x = kt.mumGrup.position.x + Math.sin(t * 3 + i) * 0.05 * p;
-        d.scale.setScalar(1 + p * 3);
-        d.material.opacity = 0.45 * (1 - p);
-      }, () => sahne.remove(d), i * 0.18);
-    }
-  }
-
-  // ---------- Kartlar ----------
-  function kartMesh(yuz) {
-    const on = yuz ? mat('#ffffff', { map: kartDokusu(yuz), roughness: 0.6 }) : sirtMalzeme;
-    const kenar = mat('#e8dcb8');
-    // kutunun +y yüzü ön, -y yüzü sırt (masaya yatar)
-    const m = new THREE.Mesh(new THREE.BoxGeometry(KART_G, 0.004, KART_Y), [kenar, kenar, sirtMalzeme, on, kenar, kenar]);
-    m.castShadow = true;
-    return m;
-  }
-
-  function yiginiTemizle() {
-    while (yigin.children.length) yigin.remove(yigin.children[0]);
-    while (acikGrup.children.length) acikGrup.remove(acikGrup.children[0]);
-  }
-
-  // Karakterlerin elindeki kart sayılarını güncelle
-  function kartSayilari(oyuncular) {
-    oyuncular.forEach(p => {
-      const kt = koltuklar.find(k => k.no === p.no);
-      // Dağıtım sürerken elinde sadece o ana kadar gelen kartlar görünür
-      const adet = dagitilan ? Math.min(p.kartSayisi, dagitilan[p.no] || 0) : p.kartSayisi;
-      if (kt?.k) Karakterler.kartlariAyarla(kt.k, p.canli ? adet : 0, sirtMalzeme);
-    });
-  }
-
-  // ---------- El başı: masa kartı tanıtımı ve dağıtım ----------
-  // Masanın ortasında büyük masa kartı havada döner (herkes görsün), sonra küçülüp kaybolur.
-  // Ardından desteden kartlar sırası gelen oyuncudan başlayarak, her oyuncuya 5'er 5'er uçar.
-  let dagitilan = null, tanitimKarti = null, dagitimParcalari = [];
-  // Ekran çizilemediyse (telefon arka plandaydı vb.) süre dolunca dağıtım burada zorla bitirilir
-  function dagitimBitir() {
-    dagitilan = null;
-    dagitimParcalari.forEach(m => sahne.remove(m));
-    dagitimParcalari = [];
-    if (tanitimKarti) sahne.remove(tanitimKarti);
-    tanitimKarti = null;
-    for (let i = animler.length - 1; i >= 0; i--) if (animler[i].dagitim) animler.splice(i, 1);
-  }
-  function dagitimBasla(tur, sirali, tanitim, kartAra, elKart, kartGeldi, bitti) {
-    dagitimBitir();
-    dagitilan = {};
-    sirali.forEach(no => (dagitilan[no] = 0));
-    const ilkAnim = animler.length;
-    // Dönen büyük kart
-    if (tanitimKarti) sahne.remove(tanitimKarti);
-    const kenar = mat('#e8dcb8');
-    const on = mat('#ffffff', { map: kartDoku[tur], roughness: 0.5, emissive: '#ffffff', emissiveMap: kartDoku[tur], emissiveIntensity: 0.25 });
-    const arka = mat('#ffffff', { map: kartDoku.sirt, roughness: 0.5 });
-    const kart = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.68, 0.012), [kenar, kenar, kenar, kenar, on, on]);
-    const isik = new THREE.PointLight(0xffe0a0, 3, 2.5);
-    const grup = new THREE.Group();
-    grup.add(kart, isik);
-    grup.position.set(0, MASA_Y + 0.75, 0);
-    sahne.add(grup);
-    tanitimKarti = grup;
-    const t0 = tanitim / 1000;
-    animEkle(t0, (p, t) => {
-      const giris = Math.min(1, t / 0.35), cikis = Math.max(0, (p - 0.85) / 0.15);
-      grup.scale.setScalar((1 - Math.pow(1 - giris, 3)) * (1 - cikis));
-      grup.position.y = MASA_Y + 0.75 + Math.sin(t * 2.2) * 0.05 - cikis * 0.4;
-      kart.rotation.y = t * 3.2;    // her iki yüzde de masa kartı var: dönerken herkes görür
-      kart.rotation.z = Math.sin(t * 1.7) * 0.08;
-    }, () => {
-      sahne.remove(grup);
-      if (tanitimKarti === grup) tanitimKarti = null;
-    });
-    void arka;
-    // Ortadaki deste (dağıttıkça azalır)
-    const deste = new THREE.Group();
-    const toplam = sirali.length * elKart;
-    for (let i = 0; i < toplam; i++) {
-      const m = kartMesh(null);
-      m.position.y = i * 0.004;
-      m.rotation.y = (Math.random() - 0.5) * 0.08;
-      deste.add(m);
-    }
-    deste.position.set(0, MASA_Y + 0.003, 0);
-    deste.visible = false;
-    sahne.add(deste);
-    setTimeout(() => (deste.visible = true), tanitim * 0.85);
-    dagitimParcalari.push(grup, deste);
-    // Kartlar sırayla uçar
-    let sayac = 0;
-    sirali.forEach((no, pi) => {
-      const kt = koltuklar.find(k => k.no === no);
-      for (let i = 0; i < elKart; i++) {
-        const gecikme = (tanitim + (pi * elKart + i) * kartAra) / 1000;
-        const m = kartMesh(null);
-        m.visible = false;
-        sahne.add(m);
-        dagitimParcalari.push(m);
-        animEkle(0.42, p => {
-          if (!m.visible) {
-            m.visible = true;
-            const ust = deste.children.pop();
-            if (ust) deste.remove(ust);
-          }
-          const hedef = kt?.k ? kt.k.elKartlari.getWorldPosition(V()) : koltukKonumu(kt ? kt.koltuk : 0, 1.35, 1.25);
-          const bas = V(0, MASA_Y + 0.1, 0);
-          m.position.lerpVectors(bas, hedef, p);
-          m.position.y += Math.sin(Math.PI * p) * 0.35;
-          m.rotation.set(-0.3 * p, koltukAcisi(kt ? kt.koltuk : 0) + p * 6.3, 0);
-        }, () => {
-          sahne.remove(m);
-          dagitilan && (dagitilan[no] = (dagitilan[no] || 0) + 1);
-          kartGeldi(no);
-          if (++sayac === toplam) {
-            dagitilan = null;
-            sahne.remove(deste);
-            bitti();
-          }
-        }, gecikme);
-      }
-    });
-    animler.slice(ilkAnim).forEach(a => (a.dagitim = true));
-    if (!toplam) {
-      dagitilan = null;
-      bitti();
-    }
-  }
-
-  // no numaralı oyuncu adet kartı kapalı olarak ortaya atar
-  function kartAt(no, adet) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt) return;
-    const a = koltukAcisi(kt.koltuk);
-    const bas = kt.k ? kt.k.elKartlari.getWorldPosition(V()) : koltukKonumu(kt.koltuk, 1.3, 1.25);
-    // Önceki atılanlar yığına karışır
-    acikGrup.children.slice().forEach(m => { acikGrup.remove(m); yigin.add(m); });
-    yigin.children.forEach((m, i) => { m.position.y = MASA_Y + 0.004 * (i + 1); });
-    for (let i = 0; i < adet; i++) {
-      const m = kartMesh(null);
-      m.position.copy(bas);
-      acikGrup.add(m);
-      const hedef = V(Math.sin(a) * 0.32 + (i - (adet - 1) / 2) * 0.06 * Math.cos(a), MASA_Y + 0.004 * (yigin.children.length + i + 1) + 0.002,
-        Math.cos(a) * 0.32 - (i - (adet - 1) / 2) * 0.06 * Math.sin(a));
-      const don = new THREE.Euler(0, a + (Math.random() - 0.5) * 0.5, 0);
-      m.rotation.set(-1, a, 0);
-      hedefle(m, hedef, don, 0.45, i * 0.08, true);
-    }
-  }
-
-  // Son atılan kartları aç: türlerine göre yüzleri gösterilir
-  function kartlariAc(turler, yalanVar, masaKarti) {
-    const kartlar = acikGrup.children.slice();
-    turler.forEach((tur, i) => {
-      const m = kartlar[i];
-      if (!m) return;
-      // Yüzü değiştir ve havada döndürerek çevir
-      m.material[3] = mat('#ffffff', { map: kartDoku[tur], roughness: 0.6 });
-      const yer = m.position.clone();
-      const r0 = m.rotation.clone();
-      const kaldir = V(yer.x * 0.7, MASA_Y + 0.35 + i * 0.01, yer.z * 0.7);
-      animEkle(0.5, p => {
-        const e = p < 0.5 ? p * 2 : 1;
-        m.position.lerpVectors(yer, kaldir, Math.sin(Math.PI * Math.min(p, 1) * 0.5));
-        m.rotation.set(r0.x, r0.y, r0.z + Math.PI * e);
-      }, () => {
-        m.rotation.set(r0.x, r0.y, r0.z + Math.PI);
-        // Ters dönmüş kart: z ekseninde 180° = yüzü yukarı
-        m.rotation.set(0, r0.y, 0);
-        m.material = [m.material[0], m.material[1], m.material[3], m.material[2], m.material[4], m.material[5]];
-        const dogru = tur === 'J' || tur === masaKarti;
-        hedefle(m, V(yer.x * 0.6, MASA_Y + 0.02 + i * 0.004, yer.z * 0.6), m.rotation.clone(), 0.3);
-        if (!dogru) {
-          // Yalan olan kartın etrafına kırmızı çerçeve
-          const c = new THREE.Mesh(new THREE.BoxGeometry(KART_G + 0.03, 0.002, KART_Y + 0.03), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
-          c.position.y = -0.002;
-          m.add(c);
-        }
-      }, i * 0.15);
-    });
-  }
-
-  // ---------- Tabanca ----------
-  // Tabanca cezalının kafasına gelir. Ben isem ekranın sağından şakağıma.
-  function tabancaKaldir(no) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt) return;
-    // Kendi masadaki tabancasını alır
-    aktifTabancaNo = no;
-    tabanca.position.copy(kt.tabanca.position);
-    tabanca.quaternion.copy(kt.tabanca.quaternion);
-    tabanca.userData.top.rotation.y = 0;
-    kt.tabanca.visible = false;
-    tabanca.visible = true;
-    if (!kt.k) {
-      // Birinci şahıs: kameraya göre yer (her karede kameraya bağlanır)
-      tabanca.userData.bende = true;
-      tabanca.userData.bendeOran = 0;
-      tabanca.scale.setScalar(0.75);
-      return;
-    }
-    tabanca.userData.bende = false;
-    const k = kt.k;
-    const kafa = k.kafa.getWorldPosition(V());
-    const a = koltukAcisi(kt.koltuk) + Math.PI;
-    // Kafanın sağ yanında, namlu şakağa dönük
-    const sag = V(Math.cos(a), 0, -Math.sin(a));
-    // Tabanca kafanın bana dönük yanında olsun (arkada kalıp görünmesin)
-    const yan = kafa.clone().add(sag).distanceTo(kamera.position) < kafa.clone().sub(sag).distanceTo(kamera.position) ? 1 : -1;
-    tabanca.scale.setScalar(1.0);
-    // Her karede elin yerine taşınır (kare() içinde); buradan oraya uçarak gelir
-    tabanca.userData.sahip = k;
-    tabanca.userData.sahipOran = 0;
-    tabanca.userData.bas = tabanca.position.clone();
-    // O taraftaki eli tabancayı tutar gibi kalksın
-    k.tabancaTut = true;
-    k.tabancaKolu = 0;   // herkes tabancayı sağ eliyle alır
-  }
-
-  function tetikSonuc(no, oldu) {
-    const kt = koltuklar.find(k => k.no === no);
-    const top = tabanca.userData.top;
-    animEkle(0.25, p => (top.rotation.y = (p * Math.PI) / 3));
-    if (oldu) {
-      tabancaIsik.material.opacity = 1;
-      flasIsigi.position.copy(tabanca.getWorldPosition(V()));
-      flasIsigi.intensity = 25;
-      animEkle(0.35, p => {
-        tabancaIsik.material.opacity = 1 - p;
-        tabancaIsik.scale.setScalar(1 + p * 3);
-        flasIsigi.intensity = 25 * (1 - p);
-      });
-      titreme = 0.6;
-      if (kt?.k) {
-        Karakterler.oldur(kt.k);
-        setTimeout(() => sinekEkle(no), 2500);   // ölünün başında sinek dolaşır :)
-        // geriye savrulma
-        const k = kt.k;
-        const yer = k.kok.position.clone();
-        const geri = koltukKonumu(kt.koltuk, OTURMA + 0.18);
-        animEkle(0.3, p => k.kok.position.lerpVectors(yer, geri, Math.sin(p * Math.PI) * 0.6 + p * 0.4));
-      } else if (no === benimNo) {
-        oldum = 0.0001;
-      }
-      mumSondur(no);
-    } else {
-      titreme = 0.12;
-      if (kt?.k) Karakterler.tepki(kt.k, 'rahat', 1.6);
-    }
-    if (kt?.k) setTimeout(() => (kt.k.tabancaTut = false), 900);
-    setTimeout(() => {
-      tabanca.userData.bende = false;
-      tabanca.userData.sahip = null;
-      tabanca.scale.setScalar(0.75);
-      tabancaMasaya();
-    }, 1100);
-  }
-
-  // ---------- Animasyon yardımcıları ----------
-  function animEkle(sure, adim, bitti, gecikme = 0) {
-    animler.push({ sure, adim, bitti, t: -gecikme });
-  }
-  function hedefle(nesne, konum, donus, sure, gecikme = 0, yay) {
-    if (!sure) {
-      nesne.position.copy(konum);
-      nesne.rotation.copy(donus);
-      return;
-    }
-    const p0 = nesne.position.clone();
-    const q0 = nesne.quaternion.clone();
-    const q1 = new THREE.Quaternion().setFromEuler(donus);
-    animEkle(sure, p => {
-      const e = 1 - Math.pow(1 - p, 3);
-      nesne.position.lerpVectors(p0, konum, e);
-      if (yay) nesne.position.y += Math.sin(Math.PI * p) * 0.25;
-      nesne.quaternion.slerpQuaternions(q0, q1, e);
-    }, () => {
-      nesne.position.copy(konum);
-      nesne.quaternion.copy(q1);
-    }, gecikme);
-  }
-
-  // ---------- Bakış ----------
-  function bakisDinle() {
-    const el = renderer.domElement;
-    let surukle = null;
-    // Fare: imlecin ekrandaki yerine göre kafa döner. Dokunmatik: sürükledikçe döner.
-    window.addEventListener('pointermove', e => {
-      if (e.pointerType === 'mouse') {
-        // Kartların / düğmelerin üstündeyken kafa oynamasın (yoksa kart seçerken görüş kayar)
-        if (e.target !== el) return;
-        const x = e.clientX / window.innerWidth - 0.5;
-        const y = Math.min(e.clientY / window.innerHeight, 0.62);
-        bakis.hedefYaw = -Math.sign(x) * Math.max(0, Math.abs(x) - 0.06) * 2.1;
-        bakis.hedefPitch = -(y - 0.4) * 0.6;
-      } else if (surukle) {
-        bakis.hedefYaw = surukle.yaw + ((e.clientX - surukle.x) / window.innerWidth) * 2.4;
-        bakis.hedefPitch = surukle.pitch + ((e.clientY - surukle.y) / window.innerHeight) * 1.0;
-        bakis.hedefYaw = Math.max(-1.1, Math.min(1.1, bakis.hedefYaw));
-        bakis.hedefPitch = Math.max(-0.45, Math.min(0.4, bakis.hedefPitch));
-      }
-    });
-    el.addEventListener('pointerdown', e => {
-      if (e.pointerType !== 'mouse') surukle = { x: e.clientX, y: e.clientY, yaw: bakis.hedefYaw, pitch: bakis.hedefPitch };
-    });
-    window.addEventListener('pointerup', () => (surukle = null));
-    document.addEventListener('mouseleave', () => { bakis.hedefYaw = 0; bakis.hedefPitch = 0; });
-    window.addEventListener('pointercancel', () => (surukle = null));
-  }
-
-  // Bot karakterin kafasını bir oyuncuya ya da masaya çevir
-  function bak(no, hedefNo) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt?.k) return;
-    const benim = kt.k.kok.position;
-    let hedef;
-    if (hedefNo === 'masa') hedef = V(0, MASA_Y, 0);
-    else if (hedefNo === 'kart') hedef = null;
-    else {
-      const ht = koltuklar.find(k => k.no === hedefNo);
-      if (!ht) return;
-      hedef = ht.k ? ht.k.kafa.getWorldPosition(V()) : kamera.position.clone();
-    }
-    if (!hedef) {
-      kt.k.hedefYaw = 0;
-      kt.k.hedefPitch = 0.55;      // elindeki kartlara bakar
-      return;
-    }
-    const a = kt.k.kok.rotation.y;
-    const d = hedef.clone().sub(V(benim.x, 1.55, benim.z));
-    // Karakterin kendi yönüne göre açı (karakter +z'ye bakar)
-    const yerel = d.clone().applyAxisAngle(V(0, 1, 0), -a);
-    kt.k.hedefYaw = Math.max(-1.3, Math.min(1.3, Math.atan2(yerel.x, yerel.z)));
-    kt.k.hedefPitch = Math.max(-0.4, Math.min(0.7, -Math.atan2(yerel.y, Math.hypot(yerel.x, yerel.z))));
-  }
-
-  function tepki(no, tur, sure) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (kt?.k) Karakterler.tepki(kt.k, tur, sure);
-  }
-
-  // Benim baktığım oyuncu (yoksa -1): botlar bakılınca geri bakar
-  function baktigim() {
-    let enIyi = -1, enAz = 0.28;
-    const ileri = kamera.getWorldDirection(V());
-    koltuklar.forEach(kt => {
-      if (!kt.k || kt.k.olu) return;
-      const d = kt.k.kafa.getWorldPosition(V()).sub(kamera.position).normalize();
-      const aci = Math.acos(Math.min(1, ileri.dot(d)));
-      if (aci < enAz) { enAz = aci; enIyi = kt.no; }
-    });
-    return enIyi;
-  }
-
-  // ---------- Her kare ----------
-  function kare() {
-    const hamDt = saat.getDelta();
-    const dt = Math.min(0.1, hamDt);
-    const t = saat.elapsedTime;
-    // Animasyonlar (dağıtım gerçek saate göre ilerler: yavaş cihazda da zamanında biter)
-    for (let i = animler.length - 1; i >= 0; i--) {
-      const a = animler[i];
-      a.t += a.dagitim ? Math.min(hamDt, 1) : dt;
-      if (a.t < 0) continue;
-      const p = Math.min(1, a.t / a.sure);
-      a.adim(p, a.t);
-      if (p >= 1) {
-        animler.splice(i, 1);
-        a.bitti && a.bitti();
-      }
-    }
-    // Karakterler
-    koltuklar.forEach(kt => {
-      if (kt.k) {
-        Karakterler.guncelle(kt.k, t, dt);
-        // Tabancayı tutan kol kafaya kalkar (önce kol, sonra tabanca ele yerleşir)
-        kt.k.kollar.forEach((kol, i) => {
-          if (kt.k.tabancaTut && kt.k.tabancaKolu === i) {
-            kol.omuz.rotation.x = KOL_X;
-            kol.omuz.rotation.y = kol.y * KOL_Y;
-          } else kol.omuz.rotation.y = -kol.y * 0.42;
-        });
-        const tu = tabanca.userData;
-        if (tu.sahip === kt.k && kt.k.tabancaTut) {
-          // Tabanca elde, namlusu şakağa dönük
-          tu.sahipOran = Math.min(1, tu.sahipOran + dt * 1.6);
-          const el = kt.k.kollar[kt.k.tabancaKolu].el.getWorldPosition(V());
-          const kafa = kt.k.kafa.getWorldPosition(V());
-          // Önce elden kafaya doğru çevir, sonra kabzası tam ele gelecek şekilde kaydır
-          const o = 1 - Math.pow(1 - tu.sahipOran, 3);
-          const yer = V();
-          for (let d = 0; d < 2; d++) {
-            tabanca.position.copy(d ? yer : el);
-            tabanca.lookAt(kafa);
-            yer.copy(el).sub(KABZA.clone().multiplyScalar(tabanca.scale.x).applyQuaternion(tabanca.quaternion));
-          }
-          tabanca.position.lerpVectors(tu.bas, yer, o);
-          tabanca.lookAt(kafa);
-        }
-      }
-      // Mum alevi titrer; sönerken küçülür
-      const u = kt.mumGrup.userData;
-      u.yanik += (u.hedef - u.yanik) * Math.min(1, dt * 5);
-      const tit = 1 + Math.sin(t * 13 + kt.no * 2) * 0.08 + Math.sin(t * 29 + kt.no) * 0.05;
-      u.alev.scale.set(u.yanik * (2 - tit), u.yanik * tit, u.yanik * (2 - tit));
-      u.alev.visible = u.yanik > 0.03;
-      u.alev.rotation.z = Math.sin(t * 5 + kt.no) * 0.08;
-      u.isik.intensity = 1.4 * u.yanik * tit;
-    });
-    // Kapılar hafifçe sallanır
-    kapiAcik += ((kapiyaYakin() ? 1 : 0) - kapiAcik) * Math.min(1, dt * 5);
-    window.__kapilar?.forEach((m, i) => (m.rotation.y = (Math.sin(t * 0.9 + i) * 0.06 + kapiAcik * 1.25 + Math.sin(t * 9) * 0.08 * kapiAcik) * (i ? -1 : 1)));
-    gezginleriGuncelle(t, dt);
-
-    // Kamera (benim kafam)
-    const ben = koltuklar.find(k => k.no === benimNo);
-    const bk = ben ? ben.koltuk : 0;
-    const a0 = koltukAcisi(bk);
-    const h = 1 - Math.exp(-dt * 7);
-    bakis.yaw += (bakis.hedefYaw - bakis.yaw) * h;
-    bakis.pitch += (bakis.hedefPitch - bakis.pitch) * h;
-    // Dik telefon ekranında yandakiler de görünsün diye kamera biraz geride ve yukarıda
-    const dik = kamera.aspect < 0.8;
-    // Ölünce: önce yere yığılır (oldum), 2.5 sn sonra hayalet gibi yükselip masayı izler (hayalet)
-    const hayalet = Math.min(1, Math.max(0, (olumSure - 2.5) / 2));
-    const dusus = oldum * (1 - hayalet);
-    const goz = koltukKonumu(bk, OTURMA + (dik ? 0.95 : 0.24) + hayalet * 0.8, (dik ? 2.3 : 1.74) - dusus * 0.7 + hayalet * 1.1);
-    kamera.position.copy(goz);
-    const yon = a0 + Math.PI + bakis.yaw;
-    const pitch = (dik ? -0.42 : -0.4) + bakis.pitch + dusus * 0.5 - hayalet * 0.3;
-    kamera.rotation.set(0, 0, 0);
-    kamera.rotation.order = 'YXZ';
-    kamera.rotation.y = yon + Math.PI;
-    kamera.rotation.x = pitch;
-    kamera.rotation.z = dusus * 0.6;
-    if (titreme > 0) {
-      kamera.position.x += (Math.random() - 0.5) * titreme * 0.15;
-      kamera.position.y += (Math.random() - 0.5) * titreme * 0.15;
-      titreme = Math.max(0, titreme - dt * 1.2);
-    }
-    if (oldum > 0) {
-      oldum = Math.min(1, oldum + dt * 1.2);
-      olumSure += dt;
-    }
-    // Birinci şahısta tabanca kameraya bağlı: ekranın sağından şakağa
-    if (tabanca.userData.bende) {
-      tabanca.userData.bendeOran = Math.min(1, tabanca.userData.bendeOran + dt * 1.5);
-      const o = 1 - Math.pow(1 - tabanca.userData.bendeOran, 3);
-      const yerel = V(0.44 - 0.16 * o, -0.4 + 0.33 * o, -0.4);
-      tabanca.position.copy(yerel.applyQuaternion(kamera.quaternion).add(kamera.position));
-      tabanca.quaternion.copy(kamera.quaternion);
-      tabanca.rotateY(-1.0);
-      tabanca.rotateZ(Math.sin(t * 40) * 0.01);
-    }
-    elim.visible = !!tabanca.userData.bende;
-    dikenOtuGuncelle(dt);
-    efektleriGuncelle(t, dt);
-    renderer.render(sahne, kamera);
-    etiketGuncelle();
-  }
-
-  // Ekrandaki etiketler için: oyuncunun kafasının ekrandaki yeri
-  function ekranKonumu(no) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt?.k) return null;
-    const p = kt.k.kafa.getWorldPosition(V()).add(V(0, 0.42, 0)).project(kamera);
-    if (p.z > 1) return null;
-    return { x: (p.x * 0.5 + 0.5) * window.innerWidth, y: (-p.y * 0.5 + 0.5) * window.innerHeight };
-  }
-
-  // =============================================================
-  // PAPAZ KİMDE: çiftler masaya, kart çekme, yem kart, gezinme
-  // =============================================================
-  // Kart çekerken kafamı kartını çekeceğim oyuncuya çevir (yüzünü görmek için)
-  function oyuncuyaBak(no) {
-    const kt = koltuklar.find(k => k.no === no);
-    const ben = koltuklar.find(k => k.no === benimNo);
-    if (!kt || !ben) return;
-    const fark = ((kt.koltuk - ben.koltuk) + 4) % 4;
-    bakis.hedefYaw = { 0: 0, 1: -0.85, 2: 0, 3: 0.85 }[fark];
-    bakis.hedefPitch = 0.05;
-  }
-  function elKonumu(no) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt) return V(0, MASA_Y, 0);
-    return kt.k ? kt.k.elKartlari.getWorldPosition(V()) : koltukKonumu(kt.koltuk, 1.35, 1.2);
-  }
-  // Çiftler açık olarak masanın ortasına uçar
-  function ciftAt(no, ciftler, gecikme = 0) {
-    const bas = elKonumu(no);
-    ciftler.forEach((cift, ci) => {
-      const merkez = V((Math.random() - 0.5) * 0.9, 0, (Math.random() - 0.5) * 0.9);
-      const aci = Math.random() * Math.PI * 2;
-      cift.forEach((k, j) => {
-        const m = kartMesh(k.r + k.s);
-        // Yüzü yukarı: kartMesh'te +y sırt; ters çevir
-        m.material = [m.material[0], m.material[1], m.material[3], m.material[2], m.material[4], m.material[5]];
-        m.position.copy(bas);
-        m.visible = false;
-        yigin.add(m);
-        const hedef = merkez.clone().add(V(Math.cos(aci) * 0.07 * (j ? 1 : -1), 0, Math.sin(aci) * 0.07 * (j ? 1 : -1)));
-        // Masaya yapışık dursun: sadece altında kalan (üst üste binen) kartlar kadar yükselir
-        let ust = MASA_Y + 0.0022;
-        yigin.children.forEach(c => {
-          if (c !== m && c.userData.yer && Math.hypot(c.userData.yer.x - hedef.x, c.userData.yer.z - hedef.z) < 0.2) ust = Math.max(ust, c.userData.yer.y + 0.0045);
-        });
-        hedef.y = ust;
-        m.userData.yer = hedef.clone();
-        const don = new THREE.Euler(0, aci + (j ? 0.15 : -0.15), 0);
-        animEkle(0.01, () => (m.visible = true), null, gecikme + ci * 0.35 + j * 0.1);
-        hedefle(m, hedef, don, 0.5, gecikme + ci * 0.35 + j * 0.1, true);
+  // ================= Ortadaki yığın =================
+  const tabanY = (x, z, kendi) => yigin.reduce((h, c) => (c !== kendi && hypot(c.x - x, c.z - z) < 0.078 ? max(h, c.y + KALIN) : h), Y + 0.0012);
+  function yiginaKoy(m, x, z, yaw, acik = 1) { const c = { m, x, z, yaw, y: 0 }; c.y = tabanY(x, z, c); yigin.push(c); return c; }
+  function yiginYeri(a) { const r = 0.155 * sqrt(random()), q = random() * PI * 2; return [sin(q) * r * 1.2 + sin(a) * 0.050, cos(q) * r + cos(a) * 0.050 - 0.02]; }
+  // çiftler: eldeki yerlerinden kalkar, açılarak ortaya düşer
+  function ciftAt(no, ciftler) {
+    dagitimBitir(); if (cek?.no === no) cekBitir(); const p = S.kisiler[no], ben = no === S.ben; if (!p) return; const a = S.aci(p.s), g = p.k.elKartlari;
+    ciftler.forEach((cift, j) => {
+      const w = ben ? cift.map(k => { const q = S.elim.kart.find(o => o.id === k.id); return q && yer(q.m); }) : cift.map((_, i) => { const n = yelAl(no).L.length; return n ? yelCikar(no, i ? floor(random() * n) : n - 1) : null; }), [x, z] = yiginYeri(a), yaw = a + arasi(-0.55, 0.55);
+      cift.forEach((k, i) => {
+        const m = Kart.mesh(anahtar(k), false), s = i ? 1 : -1, b = w[i] || { p: V3(sin(a) * 0.6, 1.0, cos(a) * 0.6), q: yatik(a, 0), b: 1 }; S.sahne.add(m); m.position.copy(b.p); m.quaternion.copy(b.q); m.scale.setScalar(b.b); g.updateWorldMatrix(true, false); g.attach(m);
+        const c = yiginaKoy(m, x + cos(yaw) * s * 0.019, z - sin(yaw) * s * 0.019, yaw + s * -0.13 + arasi(-0.05, 0.05)); let p0 = null, q0 = null; const q1 = yatik(c.yaw, 1), don = arasi(-0.5, 0.5);
+        c.is = S.canlan(0.50, u => { if (!p0) { S.sahne.attach(m); p0 = m.position.clone(); q0 = m.quaternion.clone(); m.castShadow = true; } const e = 1 - (1 - u) ** 2.2; m.position.set(kar(p0.x, c.x, e), kar(p0.y, c.y, e * e) + 0.10 * sin(e * PI), kar(p0.z, c.z, e)); m.quaternion.copy(q0).slerp(q1, yum(0.05, 0.85, u)); if (u < 0.9) m.rotateZ(don * sin(u * PI)); m.scale.setScalar(kar(b.b, 1, e)); }, () => { m.position.set(c.x, c.y, c.z); m.quaternion.copy(q1); m.castShadow = false; }, j * 0.12 + i * 0.035);
       });
     });
+    if (!p.k.tut?.sag) K.uzan(p.k, V3(sin(a) * 0.28, Y + 0.03, cos(a) * 0.28), 0.62 + ciftler.length * 0.06);
   }
-  // Bir kart (arkası dönük) hedefin elinden çekenin eline uçar
-  function kartCekAnim(no, hedef) {
-    const m = kartMesh(null);
-    const bas = elKonumu(hedef), son = elKonumu(no);
-    m.position.copy(bas);
-    sahne.add(m);
-    animEkle(0.6, q => {
-      const e = 1 - Math.pow(1 - q, 3);
-      m.position.lerpVectors(bas, son, e);
-      m.position.y += Math.sin(Math.PI * q) * 0.3;
-      m.rotation.set(-0.4, q * 6, 0);
-    }, () => sahne.remove(m));
+
+  // ================= Dağıtma: toplanır, kesilir, tek tek uçar =================
+  function kurulum() { if (deste) return; const yap = () => { const g = new T.Group(), d = Esya.deste(), u = Kart.mesh('sirt', false); u.rotation.x = -PI / 2; u.castShadow = false; g.add(d, u); g.userData = { d, u }; g.visible = false; S.sahne.add(g); return g; }; deste = [yap(), yap()]; }
+  const boy = (g, n) => { const h = max(0.5, n) * KALIN * 1.6; g.userData.d.scale.y = h; g.userData.u.position.y = h + 0.0004; g.visible = n > 0; return h; };
+  // o: { sayilar, bas, kartGeldi(benimKacinci), bitti }
+  function dagit(o) {
+    kurulum(); dagitimBitir(); gosteriBitir(); yuzYak = null; if (cek) cekBitir(); siraSil(); yel.forEach((y, no) => { if (S.kisiler[no]) { while (y.L.length) yelCikar(no, 0); y.yem = null; } }); S.odak(-1); const n = o.sayilar.length, top = o.sayilar.reduce((a, b) => a + b, 0), eski = yigin; yigin = [];
+    eski.forEach((c, i) => { c.is && (c.is.dur = true); S.sahne.attach(c.m); const p0 = c.m.position.clone(), q0 = c.m.quaternion.clone(), q1 = yatik(arasi(-0.05, 0.05), 0); S.canlan(0.34, u => { const e = yum(0, 1, u); c.m.position.set(kar(p0.x, 0, e), kar(p0.y, Y + 0.002 + i * KALIN, e) + 0.05 * sin(e * PI), kar(p0.z, 0.02, e)); c.m.quaternion.copy(q0).slerp(q1, e); }, () => c.m.removeFromParent(), min(0.12, i * 0.004)); });
+    dag = { ...o, t: 0, top, kalan: top, geldi: o.sayilar.map(() => 0), L: Array.from({ length: top }, (_, i) => ({ no: (o.bas + i) % n, t0: 0.86 + i * min(0.062, 1.12 / top), m: null })) };
   }
-  // Karakterin elindeki yelpazede bir kart: yem (yukarı kalkık) ya da gezinilen (parlar)
-  function elKartiIsaretle(no, yem, gezinilen) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt?.k) return;
-    kt.k.elKartlari.children.forEach((m, i) => {
-      const a = (i - (kt.k.elKartlari.children.length - 1) / 2) * kt.k.kartAra;
-      const kalk = (i === yem ? 0.06 : 0) + (i === gezinilen ? 0.035 : 0);
-      m.position.x = Math.sin(a) * (0.12 + kalk);
-      m.position.y = Math.cos(a) * (0.12 + kalk) - 0.08;
-      m.material = i === gezinilen ? parlakSirt() : sirtMalzeme;
+  function dagitimBitir() { if (!dag) return; const d = dag; dag = null; d.L.forEach(w => w.m?.removeFromParent()); deste.forEach(g => { g.visible = false; }); d.sayilar.forEach((n, no) => { if (no === S.ben || !S.kisiler[no]) return; const y = yelAl(no); while (y.L.length < n) yelEkle(no); }); d.bitti?.(); }
+  const elYeri = (no, v) => { const p = S.kisiler[no]; if (!p) return v.set(0, Y + 0.2, 0); if (no === S.ben) return v.set(0.02, 1.16, 0.70); const g = p.k.elKartlari; if (p.k.kartSayisi > 1) { g.updateWorldMatrix(true, false); return v.set(0, 0.05, 0).applyMatrix4(g.matrixWorld); } return v.copy(p.k.kok.position).multiplyScalar(0.66).setY(1.0 * p.k.olcek); };
+  function dagKare(g) {
+    const d = dag; d.t += g; const [A, B] = deste, u = kis((d.t - 0.34) / 0.44, 0, 1), alt = floor(d.top * 0.45), ust = d.top - alt;
+    if (d.t > 0.26) { if (u < 1) { const hA = boy(A, alt), hB = boy(B, ust), k = 0.082 * yum(0.72, 1, u); B.position.set(0.082 * yum(0, 0.38, u) - k, Y + hA * (1 - yum(0.24, 0.42, u)) + 0.035 * sin(yum(0, 0.42, u) * PI), 0.02); A.position.set(0.082 * yum(0.46, 0.84, u) - k, Y + hB * yum(0.46, 0.70, u) + 0.030 * sin(yum(0.46, 0.84, u) * PI), 0.02); B.rotation.y = 0.10 * sin(u * PI); A.rotation.y = -0.08 * sin(u * PI); } else { A.visible = false; B.position.set(0, Y, 0.02); B.rotation.y = 0; boy(B, d.kalan); } }
+    for (const w of d.L) {
+      if (w.bit) continue; const q = (d.t - w.t0) / 0.30; if (q < 0) break; if (!w.m) { w.m = Kart.mesh('sirt', false); w.m.castShadow = false; S.sahne.add(w.m); d.kalan--; w.y = arasi(-0.4, 0.4); w.h = elYeri(w.no, V3()); w.a = S.aci(S.kisiler[w.no]?.s ?? 0); w.s = w.no % 2 ? 1 : -1; }
+      const e = min(1, q), k = 1 - (1 - e) ** 1.6; w.m.position.set(0, Y + 0.02, 0.02).lerp(w.h, k); w.m.position.y += 0.05 * sin(k * PI); yatik(w.a + w.y + e * 4.5 * w.s, 0, w.m.quaternion); if (e > 0.6) w.m.quaternion.slerp(_q3.setFromAxisAngle(YE, w.a), (e - 0.6) * 1.6);
+      if (q >= 1) { w.bit = true; const son = yer(w.m); w.m.removeFromParent(); w.m = null; d.geldi[w.no]++; if (w.no === S.ben) d.kartGeldi?.(d.geldi[w.no]); else if (S.kisiler[w.no]) yelEkle(w.no, son); if (dag !== d) return; }
+    }
+    if (d.L.every(w => w.bit)) dagitimBitir();
+  }
+
+  // ================= Sıra: hedef yelpazesini uzatır, çeken eğilip pençesini uzatır =================
+  function siraBaslat(no, hedef) {
+    dagitimBitir(); if (cek && (cek.no !== S.ben || no === S.ben || hedef === S.ben)) cekBitir(); dur.N = no; dur.H = hedef; dur.gez = -1; yel.forEach(y => { if (y) y.gez = -1; }); const b = S.ben, e = S.elim; e.ek = no === b ? 0.42 : 0; const p = S.kisiler[no]; e.ileri = hedef === b ? 0.085 + (p ? 0.11 * uzaklik(p, S.kisiler[b]) : 0) : 0;
+    e.yan = hedef === b && p ? kis(atan2(-p.k.kok.position.x, S.KM.z - p.k.kok.position.z), -0.7, 0.7) * 0.30 : 0; S.odak(no === b ? -1 : no, hedef === b ? 0.30 : 0);
+  }
+  function siraSil() { dur.N = dur.H = dur.gez = -1; S.elim.ek = S.elim.ileri = S.elim.yan = 0; yel.forEach(y => { if (y) y.gez = -1; }); }
+  function gezin(hedef, i) { if (hedef !== dur.H || cek) return; dur.gez = i; if (hedef !== S.ben) yelAl(hedef).gez = i; }
+  // hedefin yelpazesinin duracağı yer (dünya): çekene doğru yarı yolda
+  // iki koltuk karşılıklıysa (0-1) ikisi de biraz daha uzanır
+  const uzaklik = (A, B) => { const k = p => (p.no === S.ben ? [0, 1.0] : [sin(S.aci(p.s)) * 0.95, cos(S.aci(p.s)) * 0.95]), [a, b] = k(A), [c, d] = k(B); return kis((hypot(a - c, b - d) - 1.36) / 0.5, 0, 1); };
+  function uzatYeri(H, N, v) { const a = S.aci(H.s), o = H.k.olcek; _v2.set(sin(a) * 0.80, 1.08 * o, cos(a) * 0.80); if (N.no === S.ben) _v3.set(0, S.KM.y - 0.14, S.KM.z); else { const b = S.aci(N.s); _v3.set(sin(b) * 0.80, 1.16, cos(b) * 0.80); } _v3.sub(_v2); const d = _v3.length(); return v.copy(_v2).addScaledVector(_v3, min(0.47 + 0.13 * (N.no === S.ben ? 0 : uzaklik(H, N)), d * 0.46) / d); }
+  // çekilecek kartın üst kenarı (gezinilen yoksa yelpazenin önü)
+  function tutYeri(i, v) { const L = dur.H === S.ben ? S.elim.kart : yel[dur.H]?.L, m = i >= 0 ? L?.[i]?.m : null; if (m) { m.updateWorldMatrix(true, false); return v.set(0, BOY / 2 - 0.004, 0).applyMatrix4(m.matrixWorld); } const o = L?.[floor((L.length - 1) / 2)]?.m; if (!o) return null; o.updateWorldMatrix(true, false); return v.set(0, BOY / 2 + 0.040, -0.075).applyMatrix4(o.matrixWorld); }
+  const aciF = a => { a %= 2 * PI; return a > PI ? a - 2 * PI : a < -PI ? a + 2 * PI : a; };
+  function govdeler(t, dt) {
+    S.kisiler.forEach(p => {
+      if (!p || p.no === S.ben) return; const k = p.k, N = p.no === dur.N, H = p.no === dur.H, y = yelAl(p.no), kars = S.kisiler[N ? dur.H : dur.N], cekiyor = N && !(cek?.no === p.no && cek.t > cek.T1 + 0.06); y.hac = H && !(cek && cek.t > cek.T1) ? 1 : 0;
+      k.kartU = yak(k.kartU || 0, y.hac, 0.15, dt); if (H && kars) { k.ic.updateWorldMatrix(true, false); (k.kartH ??= V3()).copy(k.ic.worldToLocal(uzatYeri(p, kars, _v))).multiplyScalar(k.olcek); }
+      p.uz = yak(p.uz || 0, (cekiyor && dur.H >= 0) || (y.hac && kars && kars.no !== S.ben) ? 1 : 0, 0.16, dt); let yon = 0, x = 0, z = 0, eg = 0; const far = kars ? uzaklik(p, kars) : 0; const a = S.aci(p.s), bx = sin(a) * 0.95, bz = cos(a) * 0.95;
+      if ((N || H) && kars) { const h = N && tutYeri(dur.gez, _v3) ? _v3 : kars.no === S.ben ? _v3.set(0, 1.2, S.KM.z) : _v3.copy(kars.k.kok.position); const dx = h.x - bx, dz = h.z - bz, l = hypot(dx, dz) || 1; yon = kis(aciF(atan2(dx, dz) - (a + PI)), -1.15, 1.15) * (N ? 0.72 : 0.30); if (N) { const uz = kis((l - 0.52) * 1.0, 0, 0.62), it = uz * (0.30 + 0.26 * far); x = dx / l * it; z = dz / l * it; eg = 0.10 + uz * 0.72 + 0.12 * far; } else { x = dx / l * 0.13 * far; z = dz / l * 0.13 * far; eg = 0.26 * far; } p.sx = x; p.sz = z; p.eg = eg; }
+      p.yon = yak(p.yon || 0, N ? (cekiyor ? yon : 0) : H ? yon : 0, 0.18, dt); const u = p.uz; k.kok.position.x = bx + (p.sx || 0) * u; k.kok.position.z = bz + (p.sz || 0) * u; k.kok.rotation.y = a + PI + p.yon; k.uzat = (p.eg || 0) * u;
+      // pençe: gezinirken kartın üstünde, çekerken kartla birlikte
+      if (N && !cek && dur.H >= 0) { const h = tutYeri(dur.gez, _v); if (h) { h.x += 0.004 * sin(t * 4.1); h.y += 0.005 * sin(t * 5.3) + (dur.gez >= 0 ? 0.006 : 0); if (!p.el) p.el = h.clone(); yakV(p.el, h, 0.075, dt); pence(p, p.el, dur.gez >= 0 ? 0.6 : 0); } }
+      else if (!(cek?.no === p.no)) { p.el = null; if (k.tut) k.tut = null; }
     });
   }
-  let parlakSirtM = null;
-  const parlakSirt = () => parlakSirtM || (parlakSirtM = mat('#ffffff', { map: kartDoku.sirt, emissive: '#ffd23a', emissiveIntensity: 0.6 }));
+  // p: tutulan nokta (dünya) · s: sıkma 0-1
+  function pence(p, nokta, s, geri = 0) {
+    const k = p.k, f = V3(nokta.x - k.kok.position.x, 0, nokta.z - k.kok.position.z).normalize(), n = V3(f.x * 0.30, -0.95, f.z * 0.30).normalize(); f.y = kar(-0.42, 0.10, geri); f.normalize(); k.tut ??= {}; k.tut.sag ??= { p: V3(), f: V3(), n: V3(), R: 0.002, el: [], ad: '' }; const h = k.tut.sag; h.p.copy(nokta); h.f.copy(f); h.n.copy(n); h.el = [kar(0.10, -0.05, s), kar(0.16, 0.44, s), kar(0.08, 0.34, s), kar(0.14, 0.42, s), 0.03 * (1 - geri)];
+  }
 
-  // ---------- Saloonda gezenler ----------
-  // Masada oturmayan karakterlerden biri piyano çalar, biri kapıdan girip bara gider, masaya gelip
-  // kartlara bakar, sonra çıkıp gider. Kapı geçerken açılır.
-  const YOL = {
-    dis: V(0, 0, -9.5), kapi: V(0, 0, -6.4), iceri: V(0, 0, -4.6),
-    bar1: V(-4.25, 0, -1.4), bar2: V(-4.25, 0, 1.0),
-    masa2: V(0.85, 0, -2.85), masa1: V(2.95, 0, -0.9), masa3: V(-2.95, 0, -0.9),
+  // ================= Çekme =================
+  // v: { no, hedef, i, kart?, papaz? } · bitti: kart çekenin eline yerleşince
+  function kartCek(v, bitti) {
+    dagitimBitir(); if (cek) cekBitir(); const N = S.kisiler[v.no], H = S.kisiler[v.hedef]; if (!N || !H) return; if (dur.N !== v.no) siraBaslat(v.no, v.hedef); const benCek = v.no === S.ben, bende = v.hedef === S.ben; let w = null;
+    if (bende) { const q = S.elim.kart.find(o => o.id === v.kart?.id) || S.elim.kart[v.i]; if (q) w = yer(q.m); } else { const n = yelAl(v.hedef).L.length; if (n) w = yelCikar(v.hedef, min(n - 1, v.i)); yelAl(v.hedef).gez = -1; }
+    if (!w) return; const m = Kart.mesh((benCek || bende) && v.kart ? anahtar(v.kart) : 'sirt'); S.sahne.add(m); m.position.copy(w.p); m.quaternion.copy(w.q); m.scale.setScalar(w.b);
+    const papaz = benCek && !!v.papaz; cek = { no: v.no, hedef: v.hedef, id: v.kart?.id, m, w, t: 0, papaz, bitti, T0: benCek ? 0.24 : 0.14, T1: benCek ? 0.46 : 0.40, T2: benCek ? 0.80 : 0.92, T3: papaz ? 1.62 : 1.18, yuv: benCek ? null : yelEkle(v.no, w), el0: null }; if (cek.yuv) cek.yuv.m.visible = false; if (papaz) { S.sonra(0.74, () => { kral.gul = 1.05; S.sarsinti(0.42); }); }
+  }
+  function cekBitir() { if (!cek) return; const c = cek; cek = null; c.m.removeFromParent(); if (c.yuv) c.yuv.m.visible = true; const q = S.elim.kart.find(o => o.id === c.id); if (q) q.m.visible = true; const p = S.kisiler[c.no]; if (p?.k.tut) p.k.tut = null; if (p) p.el = null; Gorsel.ayar.odakGuc = 0; c.bitti?.(); }
+  function cekKare(t, dt) {
+    const c = cek; c.t += dt; const N = S.kisiler[c.no], m = c.m, q = c.t, cekP = yum(c.T0, c.T1, q); _v.set(0, 1, 0).applyQuaternion(c.w.q); const p1 = c.w.p.clone().addScaledVector(_v, 0.105 * cekP);
+    if (c.no === S.ben) {
+      const yn = V3().setFromMatrixPosition(kam().matrixWorld), g = yn.clone().addScaledVector(kamYon(0, 0, -1), S.dar ? 0.255 : 0.285).addScaledVector(kamYon(0, 1, 0), S.dar ? 0.034 : 0.028), u = yum(c.T1 - 0.06, c.T2, q), son = c.T2 + (c.T3 - c.T2), v = yum(son, son + 0.28, q), sal = c.papaz ? 0.05 * sin(q * 21) * (1 - v) * u : 0; p1.addScaledVector(yn.clone().sub(c.w.p).normalize(), 0.05 * cekP);
+      m.position.copy(p1).lerp(g, u); _q3.copy(kam().quaternion).multiply(_q2.setFromEuler(_e.set(-0.04, 0.10 * sin(q * 2), -0.05 + sal))); m.quaternion.copy(c.w.q).slerp(_q3, yum(c.T1, c.T2, q)); m.scale.setScalar(kar(c.w.b, 1.12, u)); const slot = S.elim.kart.find(o => o.id === c.id); if (slot) slot.m.visible = false;
+      if (v > 0 && slot) { const s = yer(slot.m); m.position.lerp(s.p, v); m.quaternion.slerp(s.q, v); }
+      // kendi pençem: kartın sağ kenarını parmaklarla başparmak arasında tutar
+      const k = N.k, tut = m.position.clone().addScaledVector(kamYon(1, 0, 0), kar(0.024, 0.016, u)).addScaledVector(kamYon(0, 1, 0), kar(0.016, -0.047, u)).addScaledVector(kamYon(0, 0, -1), 0.012 * u); c.el0 ??= yn.clone().addScaledVector(kamYon(0.26, -0.24, -0.30), 1); const uz = yum(0, c.T0, q); if (v < 0.75) { k.tut ??= {}; k.tut.sag = { p: c.el0.clone().lerp(tut, uz), f: kamYon(kar(-0.45, -0.12, u), kar(0.55, 0.97, u), kar(-0.70, -0.16, u)).normalize(), n: kamYon(kar(0.30, 0.12, u), kar(0.10, 0.10, u), 0.97).normalize(), R: 0.002, el: [kar(0.05, 1.12, u), kar(kar(0.10, 0.34, uz), 0.03, u), kar(kar(0.05, 0.16, uz), 0, u), kar(kar(0.10, 0.46, uz), 0.80, u), 0], ad: '' }; Gorsel.nokta(yn.x + kamYon(0.10, 0.16, 0.02).x, yn.y + 0.15, yn.z - 0.02, 0.10 * u * (1 - v), SICAK); } else if (k.tut) k.tut = null;
+      const A = Gorsel.ayar; A.odakUz = max(0.2, m.position.distanceTo(yn)); A.odakGuc = 0.85 * u * (1 - v); if (q > son + 0.29) { if (dur.N === S.ben) siraSil(); cekBitir(); } return;
+    }
+    const s = yer(c.yuv.m), u = yum(c.T1, c.T2, q); if (N.k.kok.position) _v2.set(N.k.kok.position.x - c.w.p.x, 0, N.k.kok.position.z - c.w.p.z).normalize(); p1.addScaledVector(_v2, 0.05 * cekP); m.position.copy(p1).lerp(s.p, u); m.position.y += 0.06 * sin(u * PI); m.quaternion.copy(c.w.q).slerp(s.q, yum(c.T1 - 0.05, c.T2 - 0.08, q)); m.scale.setScalar(kar(c.w.b, s.b, u)); m.updateMatrixWorld(); const h = V3(0, BOY / 2 - 0.004, 0).applyMatrix4(m.matrixWorld); if (!N.el) N.el = h.clone(); yakV(N.el, h, q < c.T0 ? 0.035 : 0.012, dt); pence(N, N.el, q < c.T0 ? 0.7 : 1, u); if (q > c.T2 + 0.03) { siraSil(); cekBitir(); }
+  }
+
+  // ================= Yaşayan papaz: başını çevirir, göz kırpar; pençe üstüne gelince sırıtır =================
+  const kral = { t: 0, ad: 'orta', gul: 0, fare: null }; addEventListener('pointermove', e => { kral.fare = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  function kralKare(dt) {
+    const k = kral; if (k.gul > 0) { k.gul -= dt; Kart.kare(floor(k.gul / 0.11) % 2 ? 'gul' : 'sirit'); k.t = 0.3; return; } const i = S.elim.kart.findIndex(q => q.yuz === PAPAZ); if (i < 0) { if (k.ad !== 'orta') Kart.kare(k.ad = 'orta'); return; }
+    if (dur.H === S.ben && dur.gez >= 0 && !cek) { k.ad = dur.gez === i ? 'sirit' : dur.gez < i ? 'sol' : 'sag'; k.t = 0.5; } else if ((k.t -= dt) < 0) { if (k.ad === 'kirp') { k.ad = k.once || 'orta'; k.t = arasi(0.8, 2.2); } else if (random() < 0.42) { k.once = k.ad; k.ad = 'kirp'; k.t = 0.13; } else { const f = k.fare && performance.now() - k.fare.t < 1500 ? S.elKutusu(i) : null; k.ad = f ? (k.fare.x < f.x - f.w * 0.7 ? 'sol' : k.fare.x > f.x + f.w * 0.7 ? 'sag' : 'orta') : ['sol', 'orta', 'sag', 'orta'][floor(random() * 4)]; k.t = f ? 0.4 : arasi(0.9, 2.6); } } Kart.kare(k.ad);
+  }
+
+  // ================= El sonu: papaz elden fırlar, kahkaha atar, kaybedenin suratına iner =================
+  // ceza: kaybedenin yeni ceza sayısı · vurdu: suratına inince
+  function papazGoster(no, ceza, vurdu) {
+    if (cek) cekBitir(); siraSil(); gosteriBitir(); const p = S.kisiler[no]; if (!p) return; const ben = no === S.ben, q = ben ? S.elim.kart[0] : null, w = q ? yer(q.m) : !ben && yelAl(no).L.length ? yelCikar(no, 0) : { p: S.kafaYer(p).multiplyScalar(0.8), q: new T.Quaternion(), b: 1 }, m = Kart.mesh(PAPAZ); S.sahne.add(m); m.position.copy(w.p); m.quaternion.copy(w.q); gosteri = { no, m, w, t: 0, ceza, vurdu, id: q?.id, toz: 0 }; S.odak(-1); S.sonra(0.42, () => { if (gosteri) kral.gul = 1.35; });
+  }
+  function gosteriBitir() { if (!gosteri) return; const g = gosteri; gosteri = null; if (!g.vurdum) { damgala(g.no, g.ceza); g.vurdu?.(); } if (!g.yatti) g.m.removeFromParent(); kral.gul = 0; }
+  const G_A = 0.55, G_B = 1.74, G_C = 1.90; function gosteriKare(t, dt) {
+    const g = gosteri; g.t += dt; const q = g.t, m = g.m, p = S.kisiler[g.no], ben = g.no === S.ben, yn = V3().setFromMatrixPosition(kam().matrixWorld); if (g.id !== undefined) { const s = S.elim.kart.find(o => o.id === g.id); if (s) s.m.visible = false; }
+    if (q < G_C) {
+      const u = yum(0, G_A, q), v = q < G_B ? 0 : ((q - G_B) / (G_C - G_B)) ** 1.6, orta = V3(0.02 * sin(q * 9), (S.dar ? 1.17 : 1.16) + 0.012 * sin(q * 13), S.dar ? 0.20 : 0.36), gul = q > G_A * 0.8 ? 1 : 0, geri = 0.05 * yum(G_B - 0.22, G_B, q); m.position.copy(g.w.p).lerp(orta, u); m.position.y += 0.22 * sin(u * PI) + geri; const bak = new T.Matrix4().lookAt(yn, m.position, YE); _q3.setFromRotationMatrix(bak).multiply(_q2.setFromEuler(_e.set(-0.06, (1 - u) * PI * 4 + 0.16 * sin(q * 5) * gul, 0.07 * sin(q * 17) * gul))); m.quaternion.copy(g.w.q).slerp(_q3, yum(0, 0.3, u)); if (u > 0.3) m.quaternion.copy(_q3); let b = kar(1, S.dar ? 3.1 : 3.4, u);
+      if (v > 0) { const h = ben ? yn.clone().addScaledVector(kamYon(0, 0, -1), 0.105) : S.yuzYer(p).addScaledVector(V3(-p.k.kok.position.x, 0, -p.k.kok.position.z).normalize(), 0.055); m.position.lerp(h, v); b = kar(b, ben ? 2.6 : 1.9, v); if (!ben) { _q2.setFromRotationMatrix(new T.Matrix4().lookAt(h, S.yuzYer(p), YE)).multiply(_q1.setFromAxisAngle(YE, PI)); m.quaternion.slerp(_q2, v); } } m.scale.setScalar(b);
+      Gorsel.nokta(m.position.x, m.position.y + 0.05, m.position.z + 0.30, 0.17 * u * (0.8 + 0.2 * sin(q * 31)), KIZIL); S.kisiler.forEach(o => { if (o?.mum && q > 0.2) o.mum.userData.ruz = max(o.mum.userData.ruz || 0, 0.55); }); if ((g.toz -= dt) < 0 && q < G_B) { g.toz = 0.045; const a = random() * 6.3; Esya.puf({ p: [m.position.x + cos(a) * 0.12, m.position.y - 0.10 + random() * 0.12, m.position.z - 0.03], v: [cos(a) * 0.10, 0.18, -0.04], boy: 0.05, buyu: 0.16, omur: arasi(0.7, 1.3), alfa: 0.42, renk: [0.30, 0.13, 0.09], yk: 0.10, kiv: 0.10 }); }
+      return;
+    }
+    if (!g.vurdum) {
+      g.vurdum = true; damgala(g.no, g.ceza); g.vurdu?.(); S.sarsinti(ben ? 1.0 : 0.30); if (!ben) yuzYak = { no: g.no, t: 0, k: 0 }; const y = ben ? null : S.yuzYer(p), d = ben ? null : V3(-p.k.kok.position.x, 0.2, -p.k.kok.position.z).normalize();
+      if (ben) { isPerde(); m.removeFromParent(); } else { K.vurul(p.k, 1.25); K.tepki(p.k, 'zipla', 0.8); S.sonra(0.8, () => { K.ifade(p.k, 'kizgin', 3); K.tepki(p.k, 'bagir', 1.3); }); for (let i = 0; i < 20; i++) { const h = arasi(0.2, 0.9); Esya.puf({ p: [y.x, y.y, y.z], v: [(d.x + arasi(-0.9, 0.9)) * h, arasi(-0.2, 0.7) * h + 0.05, (d.z + arasi(-0.9, 0.9)) * h], boy: 0.035, buyu: 0.16, omur: arasi(0.7, 1.7), alfa: 0.55, renk: [0.035, 0.032, 0.03], yk: 0.03, sur: 3.2 }); } dusenKart(m, p); g.yatti = true; }
+    }
+    if (q > G_C + 0.9) { gosteri = null; }
+  }
+  const KIZIL = new T.Color(1, 0.46, 0.22);
+  function dusenKart(m, p) { const p0 = m.position.clone(), q0 = m.quaternion.clone(), b0 = m.scale.x, a = S.aci(p.s), c = yiginaKoy(m, sin(a) * 0.36 + arasi(-0.03, 0.03), cos(a) * 0.36 + arasi(-0.03, 0.03), a + arasi(-0.6, 0.6)), q1 = yatik(c.yaw, 1); c.is = S.canlan(0.62, u => { const e = u; m.position.set(kar(p0.x, c.x, e), kar(p0.y, c.y, e * e) + 0.05 * sin(u * PI), kar(p0.z, c.z, e)); m.quaternion.copy(q0).slerp(q1, yum(0.1, 0.9, u)); if (u < 0.95) m.rotateX(5 * sin(u * PI) * (1 - u)); m.scale.setScalar(kar(b0, 1, yum(0, 0.8, u))); }, () => { m.position.set(c.x, c.y, c.z); m.quaternion.copy(q1); m.scale.setScalar(1); }, 0.14); }
+
+  // ---------- İs damgası: papazın tacı surata çıkar, oyun boyunca kalır ----------
+  const DAMGA = [[0.000, -0.010, 0.10, 0.037], [0.046, -0.034, -0.35, 0.031], [-0.046, -0.030, 0.40, 0.031], [0.000, 0.042, -0.12, 0.031], [0.004, -0.074, -0.12, 0.028], [0.044, 0.044, -0.30, 0.026], [-0.044, 0.046, 0.35, 0.026]], damgaG = {}; let damgaM = null;
+  const tacYolu = x => { x.beginPath(); [[-84, 52], [-94, -34], [-50, 4], [-33, -58], [0, -4], [33, -58], [50, 4], [94, -34], [84, 52]].forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.closePath(); [[-94, -42], [-33, -67], [33, -67], [94, -42]].forEach(([a, b]) => { x.moveTo(a + 10, b); x.arc(a, b, 10, 0, 7); }); };
+  function isCiz(x, r, n = 520) { x.strokeStyle = x.shadowColor = '#c9bdb0'; x.lineJoin = 'round'; x.lineWidth = 9; x.shadowBlur = 9; x.globalAlpha = 0.42; tacYolu(x); x.stroke(); x.fillStyle = x.shadowColor = '#0b0908'; for (const [b, a] of [[26, 0.35], [10, 0.55], [3, 0.85]]) { x.shadowBlur = b; x.globalAlpha = a; tacYolu(x); x.fill(); } x.shadowBlur = 0; x.globalCompositeOperation = 'destination-out'; x.globalAlpha = 0.8; x.fillRect(-74, 30, 148, 5); for (let i = 0; i < n; i++) { x.globalAlpha = r() * 0.6; x.beginPath(); x.arc((r() - 0.5) * 230, (r() - 0.5) * 190, 0.6 + r() * r() * 5.5, 0, 7); x.fill(); } x.lineWidth = 1.4; for (let i = 0; i < 40; i++) { x.globalAlpha = 0.25 * r(); x.beginPath(); const a = (r() - 0.5) * 220, b = (r() - 0.5) * 180; x.moveTo(a, b); x.lineTo(a + 26 + r() * 30, b - 6 + r() * 12); x.stroke(); } x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; }
+  function damgaGeo(tur, j) {
+    const ad = tur + j; if (damgaG[ad]) return damgaG[ad]; const [cx, cy, a, s] = DAMGA[j], n = 8, P = [], U = [], I = []; for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) { const u = x / n * 2 - 1, v = y / n * 2 - 1, X = cx + (u * cos(a) - v * sin(a)) * s, Y2 = cy + (u * sin(a) + v * cos(a)) * s * 0.9, h = K.yuzNokta(tur, X, Y2); P.push(h.p.x + h.n.x * 0.0052, h.p.y + h.n.y * 0.0052, h.p.z + h.n.z * 0.0052); U.push(x / n, y / n); if (x < n && y < n) { const q = y * (n + 1) + x; I.push(q, q + 1, q + n + 1, q + 1, q + n + 2, q + n + 1); } }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals(); g.userData.paylasimli = true; return (damgaG[ad] = g);
+  }
+  function damgala(no, sayi) {
+    const p = S.kisiler[no]; if (!p) return; p.damga ??= 0; if (!damgaM) { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); x.translate(128, 132); isCiz(x, Sekil.rastgele(5)); const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; damgaM = new T.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }); damgaM.userData.paylasimli = true; }
+    while (p.damga < min(sayi, DAMGA.length)) { const m = new T.Mesh(damgaGeo(p.tur, p.damga++), damgaM); m.renderOrder = 3; m.receiveShadow = true; p.k.kafa.add(m); }
+  }
+  // bana inince: gözümün önü is olur, yavaş yavaş silinir
+  let perde = null, yuzYak = null, altinM = null; function isPerde() {
+    if (!perde) { perde = document.createElement('canvas'); perde.width = 640; perde.height = 400; perde.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;filter:blur(5px)'; document.getElementById('sahne').append(perde); } const x = perde.getContext('2d'), r = Sekil.rastgele(floor(random() * 1e6)); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, 640, 400); x.save(); x.translate(320, 206); x.rotate(arasi(-0.2, 0.2)); x.scale(2.15, 1.75); isCiz(x, r, 300); x.restore();
+    for (let i = 0; i < 46; i++) { const a = r() * 6.3, R = 0.55 + r() * 0.6, X = 320 + cos(a) * R * 330, Y2 = 200 + sin(a) * R * 210, s = 30 + r() * 80, g = x.createRadialGradient(X, Y2, 0, X, Y2, s); g.addColorStop(0, `rgba(10,8,7,${ 0.30 + r() * 0.35 })`); g.addColorStop(1, 'rgba(10,8,7,0)'); x.fillStyle = g; x.fillRect(X - s, Y2 - s, s * 2, s * 2); }
+    S.canlan(3.4, u => { const q = u * 3.4; perde.style.opacity = q < 0.05 ? 1 : 1 - yum(0.7, 3.3, q); perde.style.transform = `translateY(${ (6 * q * q * 0.25).toFixed(1) }px) scale(${ (1 + 0.02 * q).toFixed(3) })`; }, () => { perde.style.opacity = 0; });
+  }
+
+  // ---------- Kazanana papazın tacı ----------
+  function tacTak(no) { const p = S.kisiler[no]; if (!p || p.tac || no === S.ben) return; const s = p.k.b.sapka, g = p.tac = Kart.tac(false), y = s.y + 0.020; g.scale.setScalar(s.o * 0.98); g.traverse(o => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = true; if (o.material.metalness > 0.2) o.material = (altinM ??= new T.MeshStandardMaterial({ color: 0xffb23c, metalness: 0.62, roughness: 0.27, side: T.DoubleSide })); }); g.rotation.x = s.egim - 0.10; p.k.kafa.add(g); const sap = p.k.sapka; S.canlan(0.9, u => { const e = u < 0.62 ? (u / 0.62) ** 2 : 1 - 0.05 * sin((u - 0.62) / 0.38 * PI); g.position.set(0, y + 0.42 * (1 - e), s.z - 0.012); g.rotation.y = (1 - u) * 3; if (sap && u > 0.45) sap.visible = false; }, () => { const b = g.getWorldPosition(V3()); for (let i = 0; i < 26; i++) { const a = random() * 6.3, h = arasi(0.3, 1.1); Esya.kivilcim({ p: [b.x, b.y + 0.03, b.z], v: [cos(a) * h, arasi(0.3, 1.2), sin(a) * h], omur: arasi(0.3, 0.8), renk: [6, 4, 1], g: 4 }); } }); }
+
+  // ================= Kamera: çekerken karşındakinin kartlarına yaklaşırsın =================
+  // el sonu: surata inen kartın izi yakından görünür, ağzından is çıkar
+  function yuzeYaklas(o) {
+    const y = yuzYak, p = S.kisiler[y.no]; y.t += o.dt; y.k = yak(y.k, y.t < 1.75 ? 1 : 0, y.t < 1.75 ? 0.10 : 0.16, o.dt); if (!p || (y.t > 1.75 && y.k < 0.004)) { yuzYak = null; return null; } const h = S.yuzYer(p), d = _v2.set(-p.k.kok.position.x, 0, -p.k.kok.position.z).normalize(), uz = S.dar ? 0.95 : 0.78, e = yum(0, 1, y.k); if (!y.h) { y.h = h.clone(); } yakV(y.h, h, 0.09, o.dt); isikY.copy(y.h).addScaledVector(d, 0.34); isikY.y += 0.16;
+    if (y.t > 0.75 && !y.is) { y.is = 1; for (let i = 0; i < 9; i++) Esya.puf({ p: [h.x + d.x * 0.07, h.y - 0.055, h.z + d.z * 0.07], v: [d.x * arasi(0.1, 0.4) + arasi(-0.06, 0.06), arasi(0.02, 0.12), d.z * arasi(0.1, 0.4) + arasi(-0.06, 0.06)], boy: 0.018, buyu: 0.10, omur: arasi(0.6, 1.2), alfa: 0.5, renk: [0.05, 0.045, 0.042], yk: 0.08, sur: 2.4, gec: i * 0.03 }); }
+    const x = y.h.x + d.x * uz, z = y.h.z + d.z * uz, Y2 = y.h.y + 0.05; o.x = kar(o.x, x, e); o.y = kar(o.y, Y2, e); o.z = kar(o.z, z, e); o.yaw += aciF(atan2(d.x, d.z) - o.yaw) * e; o.pitch = kar(o.pitch, -0.07, e); o.fov = kar(o.fov, S.dar ? 50 : 40, e); return o;
+  }
+  let yakin = 0; const isikY = V3(), SICAK = new T.Color(1, 0.62, 0.34), _f = V3(), _c = V3(), _y = V3(); S.kamEk = o => {
+    if (yuzYak) return yuzeYaklas(o);
+    const H = S.kisiler[dur.H], ac = dur.N === S.ben && H && !(cek && cek.t > 0.40) ? 1 : 0; yakin = yak(yakin, ac, ac ? 0.17 : 0.12, o.dt); if (yakin < 0.003) { yakin = ac ? yakin : 0; return null; }
+    if (ac) {
+      const L = yelAl(dur.H).L, n = L.length, h = S.yuzYer(H); _v.set(0, 0, 0); L.forEach(q => _v.add(_v2.setFromMatrixPosition(q.m.matrixWorld))); if (n) _v.multiplyScalar(1 / n); else uzatYeri(H, S.kisiler[dur.N], _v);
+      const t0 = Math.tan((S.dar ? 58 : 44) * PI / 360) * S.kam.aspect, gen = EN * 1.25 + min(n - 1, 8) * 0.036 + 0.05, uz = kis(gen / 2 / t0, S.dar ? 0.44 : 0.50, 0.80); _v2.set(0, 0, S.KM.z).sub(_v).setY(0).normalize(); const c = _v3.copy(_v).addScaledVector(_v2, uz); c.y = max(_v.y + uz * 0.30, h.y - 0.02); const b = V3().copy(_v).lerp(h, S.dar ? 0.36 : 0.42); isikY.copy(_v).lerp(h, 0.35); isikY.y = max(_v.y, h.y) + 0.10; if (!_f.dolu) { _f.copy(b); _c.copy(c); _f.dolu = 1; } yakV(_f, b, 0.10, o.dt); yakV(_c, c, 0.10, o.dt); } else if (yakin < 0.02) _f.dolu = 0;
+    const e = yum(0, 1, yakin), dx = _f.x - _c.x, dy = _f.y - _c.y, dz = _f.z - _c.z, B = S.bakis; o.x = kar(o.x, _c.x, e); o.y = kar(o.y, _c.y, e); o.z = kar(o.z, _c.z, e); o.yaw = kar(o.yaw, atan2(-dx, -dz) + B.yaw * 0.12, e); o.pitch = kar(o.pitch, atan2(dy, hypot(dx, dz)) + B.pitch * 0.12, e); o.fov = kar(o.fov, S.dar ? 58 : 44, e); return o;
   };
-  let gezginler = [], piyanist = null;
-  function gezginleriKur(kullanilan) {
-    gezginler.forEach(g => sahne.remove(g.k.kok));
-    if (piyanist) sahne.remove(piyanist.kok);
-    gezginler = [];
-    const bos = Karakterler.TURLER.filter(t => !kullanilan.includes(t)).sort(() => Math.random() - 0.5);
-    while (bos.length < 2) bos.push(Karakterler.TURLER[Math.floor(Math.random() * 6)]);
-    // Piyanist: piyanonun önünde oturur
-    piyanist = Karakterler.yap(bos[0]);
-    piyanist.kok.position.set(4.85, 0, 1.2);
-    piyanist.kok.rotation.y = Math.PI / 2;
-    piyanist.elKartlari.visible = false;
-    piyanist.hedefPitch = 0.3;
-    sahne.add(piyanist.kok);
-    // Gezgin
-    const k = Karakterler.yap(bos[1], { ayakta: true });
-    k.kok.position.copy(YOL.dis);
-    sahne.add(k.kok);
-    gezginler.push({ k, plan: [], bekle: 3 + Math.random() * 5, hedef: null, durus: false });
+
+  // ================= Her kare =================
+  S.kareF.push((t, dt, g) => { if (dag) dagKare(g); if (yakin > 0.02 || yuzYak) Gorsel.nokta(isikY.x, isikY.y, isikY.z, 0.085 * max(yakin, yuzYak ? yuzYak.k : 0), SICAK); govdeler(t, dt); if (cek) cekKare(t, dt); if (gosteri) gosteriKare(t, dt); S.kisiler.forEach(p => p && p.no !== S.ben && yelKare(p.no, dt)); S.elim.kart.forEach((q, i) => { const h = dur.H === S.ben && dur.gez === i && !cek ? 0.016 : 0; q.g2 = yak(q.g2 || 0, h, 0.05, dt); if (!q.vur || q.vur === q.g3) q.vur = q.g3 = q.g2; }); kralKare(dt); });
+  // yelpazedeki i. kartın ekrandaki yeri: seçme düğmesi tam üstüne oturur
+  const KOSE = [[-0.5, 0], [0.5, 0], [0, 0.5], [0, -0.5]].map(([a, b]) => V3(a * EN, b * BOY, 0)); function hedefKutusu(i) { const m = yel[dur.H]?.L[i]?.m; if (!m || dur.N !== S.ben || yakin < 0.55) return null; m.updateWorldMatrix(true, false); const k = KOSE.map(v => S.ekran(_v.copy(v).applyMatrix4(m.matrixWorld))); if (k.some(v => !v)) return null; return { x: (k[0].x + k[1].x) / 2, y: (k[2].y + k[3].y) / 2, w: hypot(k[1].x - k[0].x, k[1].y - k[0].y), h: hypot(k[2].x - k[3].x, k[2].y - k[3].y), a: atan2(k[1].y - k[0].y, k[1].x - k[0].x) }; }
+
+  function kur(oyuncular, ben, des = 'kisa') { Kart.kucult = ({ kisa: [1, 1.4], orta: [0.8, 1.2], tam: [0.7, 1] })[des][Gorsel.dokun ? 1 : 0]; if (dag) { dag.L.forEach(w => w.m?.removeFromParent()); dag = null; deste.forEach(g => { g.visible = false; }); } if (cek) { cek.m.removeFromParent(); cek = null; } if (gosteri) { gosteri.m.removeFromParent(); gosteri = null; } yigin.forEach(c => c.m.removeFromParent()); yigin = []; yel = []; siraSil(); yakin = 0; yuzYak = null; _f.dolu = 0; kral.gul = 0; if (perde) perde.style.opacity = 0; S.kur(oyuncular, ben); if (ben >= 0) { kurulum(); oyuncular.forEach((o, i) => S.sonra(1.5 + i * 0.6, () => { damgaGeo(o.karakter, 0); })); } }
+  // Oyuna ortasından girene: yığın, yelpazeler ve damgalar hazır durur
+  function durumUygula(d) {
+    kurulum(); d.oyuncular.forEach(p => damgala(p.no, p.ceza)); if (d.asama === 'dagit' || d.asama === 'bitti') return; const L = (d.masada || '').split(',').filter(Boolean); for (let i = 0; i + 1 < L.length; i += 2) { const [x, z] = yiginYeri(random() * 6.3), yaw = arasi(-3, 3); [0, 1].forEach(j => { const k = L[i + j], s = j ? 1 : -1, m = Kart.mesh(anahtar({ r: k.slice(0, -1), s: k.slice(-1) }), false); m.castShadow = false; S.sahne.add(m); const c = yiginaKoy(m, x + cos(yaw) * s * 0.019, z - sin(yaw) * s * 0.019, yaw - s * 0.13); m.position.set(c.x, c.y, c.z); yatik(c.yaw, 1, m.quaternion); }); }
+    kartSayilari(d.oyuncular); if (d.asama === 'oyun') siraBaslat(d.sira, d.hedef);
   }
 
-  function planYap() {
-    const masa = ['masa1', 'masa2', 'masa3'].sort(() => Math.random() - 0.5);
-    const bar = Math.random() < 0.5 ? 'bar1' : 'bar2';
-    const p = ['kapi', 'iceri', bar, masa[0]];
-    if (Math.random() < 0.5) p.push(masa[1]);
-    p.push('iceri', 'kapi', 'dis');
-    return p;
-  }
-
-  // A'dan B'ye düz yol masaya (ve sandalyelere) çok yaklaşıyorsa, masanın çevresinden dolaşan
-  // ara noktalar döner. Dolaşma her zaman masanın arka tarafından olur (kameranın önünden geçmez).
-  const MASA_UZAK = 2.6, DOLASMA_R = 3.1;
-  function dolasma(a, b) {
-    const ab = V(b.x - a.x, 0, b.z - a.z);
-    const uz = ab.lengthSq();
-    const t = uz ? Math.max(0, Math.min(1, -(a.x * ab.x + a.z * ab.z) / uz)) : 0;
-    const enYakin = Math.hypot(a.x + ab.x * t, a.z + ab.z * t);
-    if (enYakin >= MASA_UZAK) return [];
-    const aci = v => {
-      const x = Math.atan2(v.x, v.z);   // 0: kameranın olduğu taraf
-      return x < 0 ? x + Math.PI * 2 : x;
-    };
-    const a1 = aci(a), a2 = aci(b);
-    const adim = Math.max(1, Math.ceil(Math.abs(a2 - a1) / 0.7));
-    const noktalar = [];
-    for (let i = 0; i <= adim; i++) {
-      const x = a1 + ((a2 - a1) * i) / adim;
-      noktalar.push(V(Math.sin(x) * DOLASMA_R, 0, Math.cos(x) * DOLASMA_R));
-    }
-    return noktalar;
-  }
-
-  function kapiyaYakin() {
-    return gezginler.some(g => Math.abs(g.k.kok.position.x) < 1.2 && Math.abs(g.k.kok.position.z + 6) < 1.3);
-  }
-
-  function gezginleriGuncelle(t, dt) {
-    if (piyanist) {
-      Karakterler.guncelle(piyanist, t, dt);
-      const calar = typeof Ses !== 'undefined' && Ses.muzikCaliyor;
-      piyanist.kollar.forEach((kol, i) => (kol.omuz.rotation.x = 0.6 + (calar ? Math.sin(t * 9 + i * 2) * 0.12 : 0)));
-      piyanist.kafa.rotation.z = calar ? Math.sin(t * 4.4) * 0.12 : 0;
-    }
-    gezginler.forEach(g => {
-      const k = g.k;
-      Karakterler.guncelle(k, t, dt);
-      if (g.bekle > 0) {
-        g.bekle -= dt;
-        k.yuru = Math.max(0, k.yuru - dt * 4);
-        // Masada duruyorsa kartlara bakar, ara sıra güler / mırıldanır
-        if (g.durus && Math.random() < dt * 0.25) Karakterler.tepki(k, Math.random() < 0.5 ? 'gul' : 'dusun', 1.4);
-        return;
-      }
-      if (!g.hedef) {
-        if (g.ara?.length) g.hedef = g.ara.shift();   // masanın etrafından dolaşan ara noktalar
-        else {
-          if (!g.plan.length) g.plan = planYap();
-          g.ad = g.plan.shift();
-          g.ara = dolasma(k.kok.position, YOL[g.ad]);
-          g.ara.push(YOL[g.ad]);
-          g.hedef = g.ara.shift();
-        }
-      }
-      const p = k.kok.position;
-      const fark = g.hedef.clone().sub(p);
-      fark.y = 0;
-      const mesafe = fark.length();
-      if (mesafe < 0.08) {
-        g.hedef = null;
-        if (g.ara.length) return;   // ara noktadaydı, durmadan devam
-        g.durus = g.ad.startsWith('masa');
-        g.bekle = g.ad === 'dis' ? 6 + Math.random() * 14 : g.ad.startsWith('bar') ? 4 + Math.random() * 5 : g.durus ? 5 + Math.random() * 5 : 0;
-        if (g.durus) {
-          k.hedefAci = Math.atan2(-p.x, -p.z);   // masaya dön, kartlara eğil
-          k.hedefPitch = 0.45;
-        } else if (g.ad.startsWith('bar')) {
-          k.hedefAci = -Math.PI / 2;
-          k.hedefPitch = 0.1;
-        }
-        return;
-      }
-      k.hedefPitch = 0;
-      k.yuru = Math.min(1, k.yuru + dt * 3);
-      p.add(fark.normalize().multiplyScalar(Math.min(mesafe, dt * 1.15 * k.yuru)));
-      k.hedefAci = Math.atan2(fark.x, fark.z);
-    });
-    gezginler.forEach(({ k }) => {
-      if (k.hedefAci === undefined) return;
-      let d = k.hedefAci - k.kok.rotation.y;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      k.kok.rotation.y += d * Math.min(1, dt * 5);
-    });
-  }
-
-  function dikenOtuGuncelle(dt) {
-    const u = dikenOtu.userData;
-    if (u.sonraki > 0) {
-      u.sonraki -= dt;
-      return;
-    }
-    u.x += dt * 3.2;
-    dikenOtu.position.x = u.x;
-    dikenOtu.position.y = 0.32 + Math.abs(Math.sin(u.x * 1.3)) * 0.35;
-    dikenOtu.rotation.z -= dt * 6;
-    if (u.x > 20) {
-      u.x = -20;
-      u.sonraki = 15 + Math.random() * 25;
-    }
-  }
-
-  // ---------- Küçük efektler: ter damlası, ölünün etrafında uçan sinek ----------
-  const efektler = [];
-  function terle(no, sure = 3) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt?.k) return;
-    for (let i = 0; i < Math.round(sure * 3); i++) {
-      const d = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.85, roughness: 0.1 }));
-      d.scale.y = 1.5;
-      d.visible = false;
-      sahne.add(d);
-      const yan = (Math.random() < 0.5 ? -1 : 1) * (0.12 + Math.random() * 0.06);
-      animEkle(0.7, p => {
-        d.visible = true;
-        d.position.copy(kt.k.kafa.localToWorld(V(yan, 0.08 - p * 0.3, 0.1)));
-        d.material.opacity = 0.85 * (1 - p);
-      }, () => sahne.remove(d), i * 0.33 + Math.random() * 0.2);
-    }
-  }
-  function sinekEkle(no) {
-    const kt = koltuklar.find(k => k.no === no);
-    if (!kt?.k) return;
-    const s = new THREE.Group();
-    const govde = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), new THREE.MeshBasicMaterial({ color: 0x111111 }));
-    const kanat = new THREE.Mesh(new THREE.PlaneGeometry(0.025, 0.012), new THREE.MeshBasicMaterial({ color: 0xcfe8ff, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
-    kanat.position.y = 0.008;
-    s.add(govde, kanat);
-    sahne.add(s);
-    efektler.push({ tur: 'sinek', s, kanat, kt, faz: Math.random() * 6 });
-  }
-  function efektleriGuncelle(t) {
-    efektler.forEach(e => {
-      const merkez = e.kt.k.kafa.getWorldPosition(V());
-      const a = t * 3.1 + e.faz;
-      e.s.position.set(merkez.x + Math.cos(a) * 0.3 + Math.sin(t * 7) * 0.04, merkez.y + 0.15 + Math.sin(t * 5.3) * 0.08, merkez.z + Math.sin(a * 1.3) * 0.3);
-      e.kanat.rotation.x = Math.sin(t * 80) * 0.8;
-    });
-  }
-  function efektleriTemizle() {
-    efektler.splice(0).forEach(e => sahne.remove(e.s));
-  }
-
-  // ---------- Domates (mumu sönenler atar) ----------
-  // kimden: atan oyuncu, hedef: vurulan oyuncu. Domates yay çizerek uçar, suratta ezilir.
-  function domatesAt(kimden, hedef, bana) {
-    const kaynak = koltuklar.find(k => k.no === kimden);
-    const kt = koltuklar.find(k => k.no === hedef);
-    if (!kaynak || !kt) return;
-    const bas = kaynak.k ? kaynak.k.kafa.getWorldPosition(V()).add(V(0, 0.1, 0)) : kamera.position.clone().add(V(0, -0.2, 0));
-    const d = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), new THREE.MeshStandardMaterial({ color: 0xd8261c, roughness: 0.35 }));
-    top.scale.y = 0.85;
-    const sap = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.03, 6), new THREE.MeshStandardMaterial({ color: 0x2f6b2a }));
-    sap.position.y = 0.05;
-    d.add(top, sap);
-    sahne.add(d);
-    const hedefNokta = () => (kt.k ? kt.k.kafa.localToWorld(V(0, 0.02, 0.18)) : kamera.position.clone().add(kamera.getWorldDirection(V()).multiplyScalar(0.25)));
-    animEkle(0.7, p => {
-      const h = hedefNokta();
-      d.position.lerpVectors(bas, h, p);
-      d.position.y += Math.sin(Math.PI * p) * 0.7;
-      d.rotation.x += 0.3;
-      d.rotation.z += 0.2;
-    }, () => {
-      sahne.remove(d);
-      if (bana) return;   // ekrana yapışan domatesi oyun.js çizer
-      if (!kt.k) return;
-      // Suratta ezilmiş domates (birkaç saniye kalır, sonra kayıp düşer)
-      const ezik = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 8), new THREE.MeshStandardMaterial({ color: 0xc81e14, roughness: 0.3, transparent: true, opacity: 0.95 }));
-      ezik.scale.set(1.2, 0.9, 0.25);
-      ezik.position.set((Math.random() - 0.5) * 0.08, 0.02, 0.17);
-      kt.k.kafa.add(ezik);
-      for (let i = 0; i < 8; i++) {
-        const c = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 5), ezik.material);
-        const yon = V(Math.random() - 0.5, Math.random() * 0.6, Math.random() - 0.2).normalize();
-        const b0 = kt.k.kafa.localToWorld(V(0, 0, 0.2));
-        sahne.add(c);
-        animEkle(0.6, p => {
-          c.position.copy(b0).add(yon.clone().multiplyScalar(p * 0.4));
-          c.position.y -= p * p * 0.5;
-        }, () => sahne.remove(c));
-      }
-      Karakterler.tepki(kt.k, 'zipla', 1.2);
-      Karakterler.ifade(kt.k, 'kizgin', 3);
-      animEkle(5, p => {
-        ezik.position.y = 0.02 - Math.max(0, p - 0.6) * 0.3;
-        ezik.material.opacity = 0.95 * Math.min(1, (1 - p) * 3);
-      }, () => kt.k.kafa.remove(ezik));
-    });
-  }
-
-  // ---------- Online / ses için ----------
-  const kt_ = no => koltuklar.find(k => k.no === no)?.k;
-  // Mikrofondan gelen ses seviyesi (0-1): ağzı oynatır
-  function konusmaSeviyesi(no, v) {
-    const k = kt_(no);
-    if (k) k.konusmaHedef = Math.max(k.konusmaHedef, v);
-  }
-  function konus(no, sure) {
-    const k = kt_(no);
-    if (k) Karakterler.konus(k, sure);
-  }
-  function ifade(no, tur, sure) {
-    const k = kt_(no);
-    if (k) Karakterler.ifade(k, tur, sure);
-  }
-  // Başka bir oyuncunun kafasını (kendi ekranında baktığı yöne göre) çevir
-  function bakisUygula(no, yaw, pitch) {
-    const k = kt_(no);
-    if (!k) return;
-    k.hedefYaw = Math.max(-1.3, Math.min(1.3, yaw));
-    k.hedefPitch = Math.max(-0.4, Math.min(0.7, 0.12 - pitch));
-  }
-  // Oyuna sonradan girince: ölmüş olanlar hemen ölü görünsün, mumları sönük olsun
-  function olumleriUygula(oyuncular) {
-    oyuncular.forEach(p => {
-      if (p.canli) return;
-      const kt = koltuklar.find(k => k.no === p.no);
-      if (!kt) return;
-      kt.mumGrup.userData.hedef = kt.mumGrup.userData.yanik = 0;
-      if (kt.k && !kt.k.olu) {
-        Karakterler.oldur(kt.k);
-        kt.k.oluOran = 1;
-        sinekEkle(p.no);
-      }
-      if (p.no === benimNo) {
-        oldum = 1;
-        olumSure = 5;
-      }
-    });
-  }
-
+  // Salon yüklenmeden gelen çağrılar atlanır: hazır olunca oyun.js son durumu baştan kurar
+  const sar = f => (...a) => (S.hazir ? f(...a) : undefined), RENK = ['♠', '♥', '♦', '♣']; let baslatildi = null;
   return {
-    ciftAt, kartCekAnim, elKartiIsaretle, oyuncuyaBak,
-    domatesAt, terle, sinekEkle, efektleriTemizle, konusmaSeviyesi, konus, ifade, bakisUygula, olumleriUygula,
-    dagitimBasla, dagitimBitir, baslat, kur, kartSayilari, kartAt, kartlariAc, yiginiTemizle, tabancaKaldir, tetikSonuc, mumSondur,
-    bak, tepki, baktigim, ekranKonumu, kartResmi,
-    set etiketGuncelle(f) { etiketGuncelle = f; },
-    get bakis() { return bakis; },
-    get _ic() { return { tabanca, kamera, sahne, koltuklar }; },  // test için
+    baslat: (kap, o = {}) => { Kart.kucult = matchMedia('(pointer: coarse)').matches ? 1.4 : 1; return (baslatildi ??= S.baslat(kap, { tabela: 'PAPAZ KİMDE', tabanca: false, kartlar: [PAPAZ, ...RENK.map(r => 'K' + r), ...RENK.map(r => 'V' + r), 'sirt'], ...o }).then(() => Kart.canlandir(PAPAZ)).then(() => { delete resimler[PAPAZ]; })); },
+    kur: sar(kur), durumUygula: sar(durumUygula), kartSayilari: sar(kartSayilari), dagit: sar(dagit), dagitimBitir: sar(dagitimBitir), ciftAt: sar(ciftAt), siraBaslat: sar(siraBaslat), siraSil: sar(siraSil), gezin: sar(gezin), karistir: sar(karistir), kartCek: sar(kartCek), papazGoster: sar(papazGoster), damgala: sar(damgala), tacTak: sar(tacTak), hedefKutusu,
+    domatesAt: sar(S.domatesAt), terle: sar(S.terle), efektleriTemizle: sar(S.efektleriTemizle), bak: sar(S.bak), tepki: sar(S.tepki), ifade: sar(S.ifade), konus: sar(S.konus), konusmaSeviyesi: S.konusmaSeviyesi, bakisUygula: S.bakisUygula, baktigim: () => (S.hazir ? S.baktigim() : -1), ekranKonumu: S.ekranKonumu, odak: sar(S.odak), saat: sar(S.saatAyarla),
+    elimAyarla: sar((el, secili) => S.elimAyarla(el.map(k => ({ id: k.id, yuz: anahtar(k) })), secili)), elKutusu: S.elKutusu, ekranDuzeni: S.ekranDuzeni, kartResmi: k => (S.hazir ? (resimler[k ? anahtar(k) : 'sirt'] ??= Kart.url(k ? anahtar(k) : 'sirt', 256)) : 'data:,'),
+    set etiketGuncelle(f) { S.etiket = f; }, set calan(f) { S.calan = f; }, get bakis() { return S.bakis; }, get hazir() { return S.hazir; }, hazirOlunca: S.hazirOlunca, get cekiliyor() { return !!cek; }, get _ic() { return { S, dur, yel, yigin, kral, get dag() { return dag; }, get cek() { return cek; }, get gosteri() { return gosteri; }, get yakin() { return yakin; } }; },
   };
 })();

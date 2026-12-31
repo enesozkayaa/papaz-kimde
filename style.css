@@ -341,48 +341,6 @@ button:disabled { opacity: .55; cursor: default; }
 /* ---------- Papaz Kimde ---------- */
 .baslikPapaz { font-size: 46px; line-height: 1; display: inline-block; animation: zarSalla 2s infinite; filter: drop-shadow(0 0 10px #ffa02a); }
 @keyframes zarSalla { 0%, 70%, 100% { transform: rotate(0); } 75% { transform: rotate(-14deg); } 85% { transform: rotate(10deg); } }
-.kagitSecim { display: grid; gap: 4px; margin: 6px 0; text-align: left; }
-.kagitSecim label { justify-content: flex-start; gap: 6px; padding: 4px 6px; border-radius: 8px; background: #1a0d0688; flex-wrap: wrap; }
-.kagitSecim small { opacity: .7; font-size: 11.5px; width: 100%; padding-left: 24px; }
-.kagitSecim input { accent-color: #e6b04a; width: 16px; height: 16px; }
-.kagitSecim .yanyana { display: flex; gap: 6px; }
-.kagitSecim .yanyana label { flex: 1; justify-content: center; }
-#masaKarti b { display: block; font-size: 16px; }
-.kartResim { display: block; width: 100%; height: 100%; border-radius: 7px; }
-#el .elKart { position: relative; }
-#el .elKart.yem { transform: translateY(-22px); box-shadow: 0 0 0 3px #ffd23a, 0 10px 18px #000a; }
-#el .elKart.gezinilen { box-shadow: 0 0 0 4px #ff5a4a, 0 0 18px #ff5a4a; }
-#el .elKart.papazKart { box-shadow: 0 0 0 2px #b3261e, 0 4px 10px #000a; }
-#el .bitti { font-weight: 800; padding: 10px; }
-#elIpucu { margin: 0; font-size: 11.5px; opacity: .85; text-align: center; }
-#elIpucu:empty { display: none; }
-#karistirBtn { padding: 7px 14px; border-radius: 10px; border: 2px solid #9fd8ff; background: linear-gradient(#3a7ad0, #1f4a8a); color: #fff; font-weight: 800; font-size: 14px; }
-#cekmePaneli {
-  position: absolute; left: 50%; bottom: calc(205px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; text-align: center;
-  padding: 10px 12px; border-radius: 14px; background: #1a0d06dd; border: 2px solid var(--altin); width: min(560px, 94vw);
-}
-#cekmePaneli p { margin: 0 0 8px; }
-.kapaliKartlar { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
-.kapaliKartlar .kapali { width: min(64px, 14vw); aspect-ratio: 200 / 294; padding: 0; border: none; background: none; border-radius: 7px; transition: transform .12s; box-shadow: 0 4px 10px #000a; }
-.kapaliKartlar .kapali:hover, .kapaliKartlar .kapali:focus { transform: translateY(-12px) scale(1.06); box-shadow: 0 0 0 3px #ff5a4a, 0 10px 18px #000a; }
-.kapaliKartlar .kapali.yem { transform: translateY(-16px); box-shadow: 0 0 0 3px #ffd23a; }
-#cekilenKart {
-  position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 5; text-align: center; pointer-events: none !important;
-  animation: gel .35s both;
-}
-#cekilenKart .kartResim.buyuk { width: 130px; height: auto; margin: 0 auto; box-shadow: 0 10px 30px #000c; }
-#cekilenKart.papaz .kartResim { box-shadow: 0 0 0 4px #ff3a2a, 0 0 40px #ff3a2a; }
-#cekilenKart p { margin: 8px 0 0; font-weight: 800; text-shadow: 0 2px 4px #000; }
-.papazGoster { display: flex; gap: 12px; align-items: center; text-align: left; }
-.papazGoster .kartResim.buyuk { width: 80px; height: auto; flex: none; }
-.papazGoster h3 { margin: 0 0 4px; color: #ff8a7a; }
-.papazGoster .cezalar { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
-.etiket.hedefte .kutu { border-color: #ff5a4a; }
-.tabloKap { overflow-x: auto; max-height: 60vh; overflow-y: auto; }
-.tabloKap table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.tabloKap th, .tabloKap td { padding: 4px 6px; text-align: center; border-bottom: 1px solid #8a5a2a55; }
-.tabloKap .toplam td { font-weight: 900; color: var(--altin); border-top: 2px solid var(--altin); }
-
 /* iPhone: yazı kutusuna dokununca ekran büyümesin (16px altı yazılar büyütme yapar), çift dokunuşla büyütme olmasın */
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
 input, select, textarea { font-size: max(16px, 1em); }

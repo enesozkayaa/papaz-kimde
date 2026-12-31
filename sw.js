@@ -6,10 +6,12 @@
 // Oyunu güncelleyip yüklerken ONBELLEK numarasını 1 artır.
 // =============================================================
 
-const ONBELLEK = 'papaz-kimde-v3';
+const ONBELLEK = 'papaz-kimde-v4';
 const DOSYALAR = [
-  './', 'index.html', 'style.css', 'ses.js', 'motor.js', 'karakterler.js', 'sahne.js', 'oyun.js', 'giydir.js', 'istatistik.js', 'ag.js', 'sayac.js',
-  'manifest.webmanifest', 'ikonlar/ikon-192.png', 'ikonlar/ikon-512.png',
+  './', 'index.html', 'style.css', 'salon.css', 'papaz.css', 'salon-ses.js', 'ses.js', 'motor.js',
+  'gorsel.js', 'doku.js', 'sekil.js', 'bas-veri.js', 'govde-veri.js', 'beden.js', 'karakterler.js', 'kart.js', 'esya.js', 'isik-veri.js', 'salon.js', 'sofra.js', 'masa-ortak.js',
+  'sahne.js', 'oyun.js', 'giydir.js', 'istatistik.js', 'ag.js', 'sayac.js',
+  'manifest.webmanifest', 'ikonlar/hayvanlar.jpg', 'ikonlar/ikon-192.png', 'ikonlar/ikon-512.png',
 ];
 
 self.addEventListener('install', olay => {
